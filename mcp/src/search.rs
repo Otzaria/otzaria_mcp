@@ -769,6 +769,62 @@ impl BookKey {
     }
 }
 
+impl BookKey {
+    /// Read a link back: `otzaria://open/book/<id>?[source=user|db:<slug>&]index=<line>`
+    /// -> the book's key and the line index (0 without `index`).
+    pub fn parse_link(url: &str) -> Option<(BookKey, i64)> {
+        let rest = url.trim().strip_prefix("otzaria://open/book/")?;
+        let (id, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let id: i64 = id.trim_end_matches('/').parse().ok()?;
+        let (mut source, mut index) = (None, None);
+        for pair in query.split('&') {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            let v = percent_decode(v);
+            match k {
+                "source" if source.is_none() && !v.is_empty() => source = Some(v),
+                "index" if index.is_none() && !v.is_empty() => index = Some(v),
+                _ => {}
+            }
+        }
+        let line = match index {
+            Some(v) => v.trim().parse().ok()?,
+            None => 0,
+        };
+        let key = match source.as_deref().map(str::trim) {
+            None | Some("") | Some("official") => BookKey::Official(id),
+            Some("user") => BookKey::User(id),
+            Some(s) => BookKey::Attached {
+                slug: s.strip_prefix("db:").filter(|x| !x.is_empty())?.to_string(),
+                id,
+            },
+        };
+        Some((key, line))
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = (b[i] == b'%' && i + 2 < b.len())
+            .then(|| std::str::from_utf8(&b[i + 1..i + 3]).ok())
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(v) => {
+                out.push(v);
+                i += 3;
+            }
+            None => {
+                out.push(if b[i] == b'+' { b' ' } else { b[i] });
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Where a hit lives, from its index key.
 #[derive(Default)]
 struct Located {
@@ -935,6 +991,40 @@ mod tests {
         assert!(map.contains_key("משה_0"), "{map:?}");
         assert!(map.contains_key("רבנו_1"));
         assert_eq!(map["משה_0"].get("קידומות"), Some(&true));
+    }
+
+    #[test]
+    fn links_read_back_into_keys() {
+        for key in [
+            BookKey::Official(5),
+            BookKey::User(1),
+            BookKey::Attached {
+                slug: "otzarya-unofficial-books".into(),
+                id: 142,
+            },
+        ] {
+            assert_eq!(BookKey::parse_link(&key.link(7)), Some((key, 7)));
+        }
+        assert_eq!(
+            BookKey::parse_link("otzaria://open/book/9"),
+            Some((BookKey::Official(9), 0))
+        );
+        assert_eq!(
+            BookKey::parse_link("otzaria://open/book/9?source=db%3Ax&index=2"),
+            Some((
+                BookKey::Attached {
+                    slug: "x".into(),
+                    id: 9
+                },
+                2
+            ))
+        );
+        assert_eq!(BookKey::parse_link("otzaria://open/book/x?index=2"), None);
+        assert_eq!(
+            BookKey::parse_link("otzaria://open/book/9?source=elsewhere"),
+            None
+        );
+        assert_eq!(BookKey::parse_link("https://example.com"), None);
     }
 
     #[test]

@@ -473,3 +473,35 @@ async fn watcher_refreshes_after_entering_a_full_search_queue() {
     lib.shutdown();
     watcher.abort();
 }
+
+#[tokio::test]
+async fn get_text_reads_a_library_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("test.db");
+    drop(reference_fixture(&path));
+    let lib = library(path);
+    let (mut reader, mut writer) = client(lib).await;
+    let call =
+        |id: u32, arguments: Value| (id, json!({"name": "get_text", "arguments": arguments}));
+    let (id, params) = call(
+        2,
+        json!({"url": "otzaria://open/book/1?index=2", "before": 1, "limit": 1}),
+    );
+    let response = request(&mut reader, &mut writer, id, "tools/call", params).await;
+    let text = payload(&response);
+    let lines = text["lines"].as_array().unwrap();
+    let indexes: Vec<i64> = lines
+        .iter()
+        .map(|l| l["line_index"].as_i64().unwrap())
+        .collect();
+    assert_eq!(indexes, vec![1, 2], "{text}");
+
+    for (id, url) in [
+        (3, "otzaria://open/book/1?source=user&index=0"),
+        (4, "otzaria://open/book/x"),
+    ] {
+        let (id, params) = call(id, json!({ "url": url }));
+        let response = request(&mut reader, &mut writer, id, "tools/call", params).await;
+        assert!(response.get("error").is_some(), "{url}: {response}");
+    }
+}
