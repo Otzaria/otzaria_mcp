@@ -70,6 +70,15 @@ pub struct GetTextParams {
     /// Lines to include before the starting line (default 0, max 40).
     #[serde(default)]
     pub before: Option<u32>,
+    /// Remove nikud, as the app's reader does with "הסר ניקוד" (default false). Use it
+    /// for vocalized texts (Tanakh, siddur, Mishnah, vocalized editions) when the wording
+    /// is wanted rather than the vowels.
+    #[serde(default)]
+    pub remove_nikud: Option<bool>,
+    /// Remove te'amim (default: as remove_nikud). With both, maqaf and paseq become
+    /// spaces, as in the reader.
+    #[serde(default)]
+    pub remove_teamim: Option<bool>,
     /// Number of lines to return (default 50, capped at 200).
     #[serde(default)]
     pub limit: Option<u32>,
@@ -650,7 +659,9 @@ impl OtzariaServer {
                        each line's heRef and content, total_lines, and next_line_index for paging. line_index \
                        is a line address (the value full_text_search / resolve_ref / get_book_toc return), not \
                        a page number. Pass `version` to read another edition listed in \
-                       get_book_info.versions. A publisher-protected book returns at most \
+                       get_book_info.versions. remove_nikud (and remove_teamim, which follows it by \
+                       default) returns the text as the app's reader shows it with \"הסר ניקוד\": use \
+                       it for vocalized texts. A publisher-protected book returns at most \
                        40 lines per call (the app's copy limit) and reports protection_level.",
         annotations(read_only_hint = true)
     )]
@@ -694,6 +705,8 @@ impl OtzariaServer {
         let before = i64::from(p.before.unwrap_or(0).min(40));
         let limit = p.limit.unwrap_or(50).clamp(1, 200) as i64;
         let strip_html = p.strip_html.unwrap_or(true);
+        let nikud = p.remove_nikud.unwrap_or(false);
+        let teamim = p.remove_teamim.unwrap_or(nikud);
         let version = p.version.filter(|v| !v.trim().is_empty());
         let (snap, result) = run_blocking(admitted, self.lib.clone(), move |_snap, db| {
             let cap = db.text_line_limit(book_id)?.unwrap_or(200);
@@ -702,7 +715,14 @@ impl OtzariaServer {
         })
         .await?;
         match result {
-            Some(r) => Self::respond(&snap, to_json(r)?),
+            Some(mut r) => {
+                if nikud || teamim {
+                    for line in &mut r.lines {
+                        line.content = crate::text::remove_marks(&line.content, nikud, teamim);
+                    }
+                }
+                Self::respond(&snap, to_json(r)?)
+            }
             None => Err(invalid(format!("no book found with book_id={book_id}"))),
         }
     }

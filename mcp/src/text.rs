@@ -336,8 +336,102 @@ pub fn snippet(html: &str, n: usize) -> String {
     strip_html_tags_limited(html, Some(n))
 }
 
+// ── nikud / te'amim (the reader's "הסר ניקוד" / "הסר טעמים") ─────────────────────────
+// A port of the app's `removeMarks` (lib/utils/text/text_manipulation.dart), so a line
+// reads as it does in the app's viewer with those options on.
+
+fn is_nikud_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{05B0}'
+            ..='\u{05BC}'
+                | '\u{05BF}'
+                | '\u{05C1}'
+                | '\u{05C2}'
+                | '\u{05C4}'
+                | '\u{05C5}'
+                | '\u{05C7}'
+    )
+}
+
+/// Nikud and te'amim (U+0591–U+05C7) dropped; maqaf, paseq and `|` become a space
+/// (the app's `removeVolwels`).
+fn remove_vowels(s: &str) -> String {
+    s.chars()
+        .filter_map(|c| match c {
+            '\u{05BE}' | '\u{05C0}' | '|' => Some(' '),
+            '\u{0591}'..='\u{05C7}' => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// Nikud only: vowel points, dagesh, rafe, shin/sin dots and U+05C7; maqaf, paseq, meteg
+/// and sof pasuq stay with the te'amim (the app's `removeNikudOnly`).
+fn remove_nikud_only(s: &str) -> String {
+    s.chars().filter(|&c| !is_nikud_mark(c)).collect()
+}
+
+/// Te'amim only: maqaf becomes a space; paseq (with a space or maqaf just before it),
+/// meteg and the accents are dropped (the app's `removeTeamim`).
+fn remove_teamim(s: &str) -> String {
+    let mut out: Vec<char> = Vec::with_capacity(s.len());
+    let mut prev = '\0';
+    for c in s.chars() {
+        match c {
+            '\u{05BE}' => out.push(' '),
+            '\u{05C0}' => {
+                if prev == ' ' || prev == '\u{05BE}' {
+                    out.pop();
+                }
+            }
+            '\u{05BD}' | '\u{0591}'..='\u{05AF}' => {}
+            c => out.push(c),
+        }
+        prev = c;
+    }
+    out.into_iter().collect()
+}
+
+/// Remove nikud and/or te'amim, as the app's reader does (`removeMarks`): both together
+/// is its "remove all", which also turns maqaf, paseq and `|` into spaces.
+pub fn remove_marks(s: &str, nikud: bool, teamim: bool) -> String {
+    if !s
+        .chars()
+        .any(|c| ('\u{0591}'..='\u{05C7}').contains(&c) || c == '|')
+    {
+        return s.to_string();
+    }
+    match (nikud, teamim) {
+        (true, true) => remove_vowels(s),
+        (false, true) => remove_teamim(s),
+        (true, false) => remove_nikud_only(s),
+        (false, false) => s.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn marks_are_removed_as_the_reader_does() {
+        use super::remove_marks;
+        // בְּרֵאשִׁ֖ית with a tipcha; וַֽיְהִי־עֶ֥רֶב with meteg, maqaf, merkha
+        let verse = "בְּרֵאשִׁ֖ית בָּרָ֣א וַֽיְהִי־עֶ֥רֶב";
+        assert_eq!(remove_marks(verse, true, true), "בראשית ברא ויהי ערב");
+        assert_eq!(
+            remove_marks(verse, true, false),
+            "בראש\u{0596}ית בר\u{05A3}א ו\u{05BD}יהי\u{05BE}ע\u{05A5}רב"
+        );
+        assert_eq!(remove_marks(verse, false, true), "בְּרֵאשִׁית בָּרָא וַיְהִי עֶרֶב");
+        assert_eq!(remove_marks(verse, false, false), verse);
+        // paseq goes with the space before it
+        assert_eq!(remove_marks("א ׀ ב", false, true), "א ב");
+        // nothing to remove: unchanged, and `|` only goes with both
+        assert_eq!(remove_marks("א|ב <b>x</b>", true, false), "א|ב <b>x</b>");
+        assert_eq!(remove_marks("א|ב", true, true), "א ב");
+    }
+
     use super::*;
 
     #[test]
