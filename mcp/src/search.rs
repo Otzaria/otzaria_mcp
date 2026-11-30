@@ -644,13 +644,21 @@ pub struct SearchResponse {
 
 #[derive(Debug, Serialize)]
 pub struct SearchHit {
-    /// Where this document lives. Only `official` hits can be followed with the
-    /// SQLite-backed tools in this MCP.
+    /// Where this document lives: `official` (seforim.db), `user` (a personal book),
+    /// `attached` (an attached book database), `external` or `pdf`.
     pub source: SearchHitSource,
-    /// Canonical seforim.db book id for official text books only.
+    /// The book's id in its own source (seforim.db, the personal books' or an attached
+    /// database's): ids are only unique within one source.
     pub book_id: Option<i64>,
-    /// seforim.db line index for official text books only.
+    /// The hit's line index in that book.
     pub line_index: Option<i64>,
+    /// The attached database's slug.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
+    /// Deep link that opens the line in the Otzaria app (text books of the library,
+    /// personal books and attached databases); `get_text` reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// For PDF hits: 1-based page number (segment + 1).
     pub page: Option<i64>,
     pub is_pdf: bool,
@@ -678,8 +686,11 @@ fn is_one(n: &u32) -> bool {
 
 #[derive(Debug, Serialize)]
 pub struct MergedHit {
+    pub source: SearchHitSource,
     pub book_id: Option<i64>,
     pub line_index: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     pub title: String,
     pub reference: String,
 }
@@ -689,38 +700,115 @@ pub struct MergedHit {
 pub enum SearchHitSource {
     Official,
     User,
+    Attached,
     External,
     Pdf,
 }
 
-fn classify(
-    file_path: &str,
-    is_pdf: bool,
-    segment: u64,
-) -> (SearchHitSource, Option<i64>, Option<i64>, Option<i64>) {
+/// A text book's key in the index (`file_path`), as the app builds it
+/// (`BookIdentity`): `id:<n>` the library, `uid:<n>` a personal book, `db:<slug>:<n>` a
+/// book of an attached database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BookKey {
+    Official(i64),
+    User(i64),
+    Attached { slug: String, id: i64 },
+}
+
+impl BookKey {
+    pub fn parse(key: &str) -> Option<BookKey> {
+        if let Some(id) = parse_official_book_id(key) {
+            return Some(BookKey::Official(id));
+        }
+        if let Some(id) = key.strip_prefix("uid:") {
+            return id.parse().ok().map(BookKey::User);
+        }
+        let (slug, id) = key.strip_prefix("db:")?.rsplit_once(':')?;
+        (!slug.is_empty())
+            .then(|| id.parse().ok())
+            .flatten()
+            .map(|id| BookKey::Attached {
+                slug: slug.to_string(),
+                id,
+            })
+    }
+
+    pub fn id(&self) -> i64 {
+        match self {
+            BookKey::Official(id) | BookKey::User(id) | BookKey::Attached { id, .. } => *id,
+        }
+    }
+
+    /// The key as the index stores it.
+    pub fn key(&self) -> String {
+        match self {
+            BookKey::Official(id) => format!("id:{id}"),
+            BookKey::User(id) => format!("uid:{id}"),
+            BookKey::Attached { slug, id } => format!("db:{slug}:{id}"),
+        }
+    }
+
+    /// The deep link that opens line `line_index` of the book in the Otzaria app.
+    pub fn link(&self, line_index: i64) -> String {
+        match self {
+            BookKey::Official(id) => format!("otzaria://open/book/{id}?index={line_index}"),
+            BookKey::User(id) => {
+                format!("otzaria://open/book/{id}?source=user&index={line_index}")
+            }
+            BookKey::Attached { slug, id } => {
+                format!("otzaria://open/book/{id}?source=db:{slug}&index={line_index}")
+            }
+        }
+    }
+}
+
+/// (source, book id, line index, page, attached slug, link)
+type Classified = (
+    SearchHitSource,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+);
+
+fn classify(file_path: &str, is_pdf: bool, segment: u64) -> Classified {
     if is_pdf {
-        (SearchHitSource::Pdf, None, None, Some(segment as i64 + 1))
-    } else if let Some(book_id) = parse_official_book_id(file_path) {
-        (
-            SearchHitSource::Official,
-            Some(book_id),
-            Some(segment as i64),
+        return (
+            SearchHitSource::Pdf,
             None,
-        )
-    } else if file_path.starts_with("uid:") {
-        (SearchHitSource::User, None, None, None)
-    } else {
-        (SearchHitSource::External, None, None, None)
+            None,
+            Some(segment as i64 + 1),
+            None,
+            None,
+        );
+    }
+    // A text book's line index is its segment (the app opens a hit at `index: segment`).
+    let line = segment as i64;
+    match BookKey::parse(file_path) {
+        Some(key) => {
+            let link = Some(key.link(line));
+            let (source, slug) = match &key {
+                BookKey::Official(_) => (SearchHitSource::Official, None),
+                BookKey::User(_) => (SearchHitSource::User, None),
+                BookKey::Attached { slug, .. } => (SearchHitSource::Attached, Some(slug.clone())),
+            };
+            (source, Some(key.id()), Some(line), None, slug, link)
+        }
+        None => (SearchHitSource::External, None, None, None, None, None),
     }
 }
 
 impl SearchHit {
     fn from_result(r: SearchResult) -> SearchHit {
-        let (source, book_id, line_index, page) = classify(&r.file_path, r.is_pdf, r.segment);
+        let (source, book_id, line_index, page, library, link) =
+            classify(&r.file_path, r.is_pdf, r.segment);
         SearchHit {
             source,
             book_id,
             line_index,
+            library,
+            link,
             page,
             is_pdf: r.is_pdf,
             title: r.title,
@@ -737,10 +825,13 @@ impl SearchHit {
                 .merged
                 .into_iter()
                 .map(|m| {
-                    let (_, book_id, line_index, _) = classify(&m.file_path, m.is_pdf, m.segment);
+                    let (source, book_id, line_index, _, _, link) =
+                        classify(&m.file_path, m.is_pdf, m.segment);
                     MergedHit {
+                        source,
                         book_id,
                         line_index,
+                        link,
                         title: m.title,
                         reference: m.reference,
                     }
@@ -834,13 +925,38 @@ mod tests {
     #[test]
     fn results_are_classified_by_source() {
         let hit = SearchHit::from_result(result("uid:1", false, 7));
-        assert_eq!(hit.source, SearchHitSource::User);
-        assert_eq!(hit.book_id, None);
+        assert_eq!(
+            (&hit.source, hit.book_id, hit.line_index),
+            (&SearchHitSource::User, Some(1), Some(7))
+        );
+        assert_eq!(
+            hit.link.as_deref(),
+            Some("otzaria://open/book/1?source=user&index=7")
+        );
+        let hit = SearchHit::from_result(result("db:otzarya-unofficial-books:142", false, 3));
+        assert_eq!(
+            (&hit.source, hit.book_id, hit.library.as_deref()),
+            (
+                &SearchHitSource::Attached,
+                Some(142),
+                Some("otzarya-unofficial-books")
+            )
+        );
+        assert_eq!(
+            hit.link.as_deref(),
+            Some("otzaria://open/book/142?source=db:otzarya-unofficial-books&index=3")
+        );
+        let hit = SearchHit::from_result(result("ext:foo", false, 3));
+        assert_eq!(
+            (&hit.source, hit.book_id),
+            (&SearchHitSource::External, None)
+        );
         let hit = SearchHit::from_result(result("id:5", false, 7));
         assert_eq!(
             (&hit.source, hit.book_id, hit.line_index),
             (&SearchHitSource::Official, Some(5), Some(7))
         );
+        assert_eq!(hit.link.as_deref(), Some("otzaria://open/book/5?index=7"));
         assert_eq!(hit.snippet, "«א»ב");
         let value = serde_json::to_value(&hit).unwrap();
         assert_eq!(value["is_pdf"], false);
