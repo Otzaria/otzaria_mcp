@@ -339,3 +339,41 @@ fn unknown_connection_type_is_rejected_not_an_empty_list() {
             .is_ok());
     }
 }
+
+#[test]
+fn protected_book_text_is_limited_like_the_apps_copy_limit() {
+    // The app (`BookProtection.copySegmentLimit`) lets a protected book (level >= 1)
+    // leave the reader at most 40 lines per action; unprotected books are not limited.
+    let db = fixture_db_with(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY NOT NULL, level INTEGER NOT NULL);
+             INSERT INTO book_protection VALUES (3, 2);
+             UPDATE book SET totalLines = 60 WHERE id IN (1, 3);",
+        )
+        .unwrap();
+        for i in 1..60 {
+            for book in [1, 3] {
+                if book == 1 && i < 3 {
+                    continue; // the fixture already has base lines 0..=2
+                }
+                let id = book * 1000 + i;
+                conn.execute(
+                    "INSERT INTO line VALUES (?1, ?2, ?3, NULL, 0)",
+                    rusqlite::params![id, book, i],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO line_content VALUES (?1, 'שורה')",
+                    rusqlite::params![id],
+                )
+                .unwrap();
+            }
+        }
+    });
+    let protected = db.get_text(3, 0, 200, true, None).unwrap().unwrap();
+    assert_eq!(protected.lines.len(), 40);
+    assert_eq!(protected.next_line_index, Some(40));
+    let free = db.get_text(1, 0, 200, true, None).unwrap().unwrap();
+    assert_eq!(free.lines.len(), 60);
+    assert_eq!(free.next_line_index, None);
+}
