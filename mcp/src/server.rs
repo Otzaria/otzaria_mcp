@@ -1488,3 +1488,24 @@ mod tests {
         assert_eq!(facet_segment("a/b"), "a\u{05BE}b");
     }
 }
+
+#[cfg(test)]
+mod readme_tests {
+    #[test]
+    fn readme_tool_table_lists_every_tool() {
+        let tools: Vec<String> = super::OtzariaServer::tool_router()
+            .list_all()
+            .into_iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        let readme = include_str!("../../README.md");
+        let heading = format!("## כלים ({})", tools.len());
+        assert!(readme.contains(&heading), "README must say {heading:?}");
+        for name in &tools {
+            assert!(
+                readme.contains(&format!("| `{name}` |")),
+                "README tool table lacks {name}"
+            );
+        }
+    }
+}
