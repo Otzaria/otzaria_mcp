@@ -524,6 +524,13 @@ fn invalid(e: impl std::fmt::Display) -> ErrorData {
     ErrorData::invalid_params(e.to_string(), None)
 }
 
+/// `get_text`'s read window: the `before` lines ahead of the starting line come on
+/// top of `limit`, at most 200 lines in all. Returns (start, limit).
+fn text_window(line_index: i64, before: i64, limit: i64) -> (i64, i64) {
+    let start = (line_index.max(0) - before).max(0);
+    (start, (limit + line_index.max(0) - start).min(200))
+}
+
 // ── tools ─────────────────────────────────────────────────────────────────────
 
 #[tool_router]
@@ -678,12 +685,9 @@ impl OtzariaServer {
             .acquire(context.ct)
             .await
             .map_err(admission_error)?;
-        // the `before` lines ahead of the starting line come on top of `limit`
         let before = i64::from(p.before.unwrap_or(0).min(40));
         let limit = p.limit.unwrap_or(50).clamp(1, 200) as i64;
-        let start = (line_index.max(0) - before).max(0);
-        let limit = (limit + line_index.max(0) - start).min(200);
-        let line_index = start;
+        let (line_index, limit) = text_window(line_index, before, limit);
         let strip_html = p.strip_html.unwrap_or(true);
         let version = p.version.filter(|v| !v.trim().is_empty());
         let (snap, result) = run_blocking(admitted, self.lib.clone(), move |_snap, db| {
@@ -1422,7 +1426,18 @@ fn search_offset(offset: Option<u32>) -> Result<u32, ErrorData> {
 
 #[cfg(test)]
 mod tests {
-    use super::{facet_segment, required_text, search_offset, MAX_SEARCH_OFFSET};
+    use super::{facet_segment, required_text, search_offset, text_window, MAX_SEARCH_OFFSET};
+
+    #[test]
+    fn get_text_window_keeps_before_on_top_of_limit_without_overflow() {
+        assert_eq!(text_window(10, 40, 50), (0, 60));
+        assert_eq!(text_window(100, 40, 50), (60, 90));
+        assert_eq!(text_window(100, 40, 200), (60, 200));
+        assert_eq!(text_window(-5, 3, 10), (0, 10));
+        // otzaria://open/book/1?index=9223372036854775807 reaches here unchanged
+        assert_eq!(text_window(i64::MAX, 0, 50), (i64::MAX, 50));
+        assert_eq!(text_window(i64::MAX, 40, 200), (i64::MAX - 40, 200));
+    }
 
     #[test]
     fn legacy_book_versions_keep_titles_and_expose_details_separately() {
