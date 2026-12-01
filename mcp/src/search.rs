@@ -647,16 +647,20 @@ pub struct SearchHit {
     /// Where this document lives: `official` (seforim.db), `user` (a personal book),
     /// `attached` (an attached book database), `external` or `pdf`.
     pub source: SearchHitSource,
-    /// The book's id in its own source (seforim.db, the personal books' or an attached
-    /// database's): ids are only unique within one source.
+    /// seforim.db book id, for official hits only: the id every other tool takes.
     pub book_id: Option<i64>,
-    /// The hit's line index in that book.
+    /// The hit's line index in its book (text hits of every source).
     pub line_index: Option<i64>,
+    /// The book's key in its own source, for text hits of every source: `id:<n>`,
+    /// `uid:<n>` (a personal book) or `db:<slug>:<n>` (an attached database). The number
+    /// in a `uid:` / `db:` key is local to that source, not a seforim.db id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book_uid: Option<String>,
     /// The attached database's slug.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
     /// Deep link that opens the line in the Otzaria app (text books of the library,
-    /// personal books and attached databases); `get_text` reads it.
+    /// personal books and attached databases).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     /// For PDF hits: 1-based page number (segment + 1).
@@ -687,8 +691,11 @@ fn is_one(n: &u32) -> bool {
 #[derive(Debug, Serialize)]
 pub struct MergedHit {
     pub source: SearchHitSource,
+    /// seforim.db book id, for official hits only.
     pub book_id: Option<i64>,
     pub line_index: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book_uid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     pub title: String,
@@ -762,54 +769,62 @@ impl BookKey {
     }
 }
 
-/// (source, book id, line index, page, attached slug, link)
-type Classified = (
-    SearchHitSource,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<String>,
-    Option<String>,
-);
+/// Where a hit lives, from its index key.
+#[derive(Default)]
+struct Located {
+    source: Option<SearchHitSource>,
+    /// seforim.db id: official hits only.
+    book_id: Option<i64>,
+    line_index: Option<i64>,
+    book_uid: Option<String>,
+    page: Option<i64>,
+    library: Option<String>,
+    link: Option<String>,
+}
 
-fn classify(file_path: &str, is_pdf: bool, segment: u64) -> Classified {
+fn classify(file_path: &str, is_pdf: bool, segment: u64) -> Located {
     if is_pdf {
-        return (
-            SearchHitSource::Pdf,
-            None,
-            None,
-            Some(segment as i64 + 1),
-            None,
-            None,
-        );
+        return Located {
+            source: Some(SearchHitSource::Pdf),
+            page: Some(segment as i64 + 1),
+            ..Default::default()
+        };
     }
     // A text book's line index is its segment (the app opens a hit at `index: segment`).
     let line = segment as i64;
-    match BookKey::parse(file_path) {
-        Some(key) => {
-            let link = Some(key.link(line));
-            let (source, slug) = match &key {
-                BookKey::Official(_) => (SearchHitSource::Official, None),
-                BookKey::User(_) => (SearchHitSource::User, None),
-                BookKey::Attached { slug, .. } => (SearchHitSource::Attached, Some(slug.clone())),
-            };
-            (source, Some(key.id()), Some(line), None, slug, link)
-        }
-        None => (SearchHitSource::External, None, None, None, None, None),
+    let Some(key) = BookKey::parse(file_path) else {
+        return Located {
+            source: Some(SearchHitSource::External),
+            ..Default::default()
+        };
+    };
+    let (source, book_id, library) = match &key {
+        BookKey::Official(id) => (SearchHitSource::Official, Some(*id), None),
+        BookKey::User(_) => (SearchHitSource::User, None, None),
+        BookKey::Attached { slug, .. } => (SearchHitSource::Attached, None, Some(slug.clone())),
+    };
+    Located {
+        source: Some(source),
+        book_id,
+        line_index: Some(line),
+        book_uid: Some(key.key()),
+        page: None,
+        library,
+        link: Some(key.link(line)),
     }
 }
 
 impl SearchHit {
     fn from_result(r: SearchResult) -> SearchHit {
-        let (source, book_id, line_index, page, library, link) =
-            classify(&r.file_path, r.is_pdf, r.segment);
+        let at = classify(&r.file_path, r.is_pdf, r.segment);
         SearchHit {
-            source,
-            book_id,
-            line_index,
-            library,
-            link,
-            page,
+            source: at.source.unwrap_or(SearchHitSource::External),
+            book_id: at.book_id,
+            line_index: at.line_index,
+            book_uid: at.book_uid,
+            library: at.library,
+            link: at.link,
+            page: at.page,
             is_pdf: r.is_pdf,
             title: r.title,
             reference: r.reference,
@@ -825,13 +840,13 @@ impl SearchHit {
                 .merged
                 .into_iter()
                 .map(|m| {
-                    let (source, book_id, line_index, _, _, link) =
-                        classify(&m.file_path, m.is_pdf, m.segment);
+                    let at = classify(&m.file_path, m.is_pdf, m.segment);
                     MergedHit {
-                        source,
-                        book_id,
-                        line_index,
-                        link,
+                        source: at.source.unwrap_or(SearchHitSource::External),
+                        book_id: at.book_id,
+                        line_index: at.line_index,
+                        book_uid: at.book_uid,
+                        link: at.link,
                         title: m.title,
                         reference: m.reference,
                     }
@@ -924,11 +939,13 @@ mod tests {
 
     #[test]
     fn results_are_classified_by_source() {
+        // a personal or attached book's local number is never offered as a seforim.db id
         let hit = SearchHit::from_result(result("uid:1", false, 7));
         assert_eq!(
             (&hit.source, hit.book_id, hit.line_index),
-            (&SearchHitSource::User, Some(1), Some(7))
+            (&SearchHitSource::User, None, Some(7))
         );
+        assert_eq!(hit.book_uid.as_deref(), Some("uid:1"));
         assert_eq!(
             hit.link.as_deref(),
             Some("otzaria://open/book/1?source=user&index=7")
@@ -938,9 +955,13 @@ mod tests {
             (&hit.source, hit.book_id, hit.library.as_deref()),
             (
                 &SearchHitSource::Attached,
-                Some(142),
+                None,
                 Some("otzarya-unofficial-books")
             )
+        );
+        assert_eq!(
+            hit.book_uid.as_deref(),
+            Some("db:otzarya-unofficial-books:142")
         );
         assert_eq!(
             hit.link.as_deref(),
@@ -956,6 +977,7 @@ mod tests {
             (&hit.source, hit.book_id, hit.line_index),
             (&SearchHitSource::Official, Some(5), Some(7))
         );
+        assert_eq!(hit.book_uid.as_deref(), Some("id:5"));
         assert_eq!(hit.link.as_deref(), Some("otzaria://open/book/5?index=7"));
         assert_eq!(hit.snippet, "«א»ב");
         let value = serde_json::to_value(&hit).unwrap();
