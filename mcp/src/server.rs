@@ -528,7 +528,7 @@ fn invalid(e: impl std::fmt::Display) -> ErrorData {
 /// top of `limit`, at most 200 lines in all. Returns (start, limit).
 fn text_window(line_index: i64, before: i64, limit: i64) -> (i64, i64) {
     let start = (line_index.max(0) - before).max(0);
-    (start, (limit + line_index.max(0) - start).min(200))
+    (start, (limit + (line_index.max(0) - start)).min(200))
 }
 
 // ── tools ─────────────────────────────────────────────────────────────────────
