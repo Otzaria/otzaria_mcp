@@ -69,7 +69,8 @@ cargo build --locked --release      # הבינארי: target/release/otzaria-mcp
 2. משתני סביבה: `OTZARIA_DB` · `OTZARIA_INDEX` · `OTZARIA_LEXICAL_DB` · `OTZARIA_DICTIONARIES_DIR`
 3. `--data-dir <root>` / `OTZARIA_DATA_DIR` — שתי פריסות מזוהות אוטומטית:
    `<root>/otzaria/seforim.db`+`<root>/index` (שורש הורדה) או `<root>/seforim.db`+`<root>/index`
-4. ברירות-מחדל לפי מערכת הפעלה — קודם התקנה למשתמש, אחר כך התקנה למחשב כולו:
+4. ב־Windows, התיקייה הפעילה של המסד לפי `library_database_path.txt` שאוצריא שומרת, אם `seforim.db` עדיין נמצא בה. כך אפשר לאתר גם ספרייה שהועברה לכונן אחר.
+5. ברירות-מחדל לפי מערכת הפעלה — קודם התקנה למשתמש, אחר כך התקנה למחשב כולו:
 
 | מערכת | התקנה למשתמש | התקנה למחשב (מנהל) |
 |---|---|---|
@@ -81,7 +82,7 @@ cargo build --locked --release      # הבינארי: target/release/otzaria-mcp
 האינדקס ב-`index/` (האפליקציה שמה אותו ליד תיקיית הספרייה, או תחת שורש הנתונים בהתקנות
 ישנות — שניהם נבדקים), `lexical.db` ליד `seforim.db`, ומילוני החיפוש המתקדם
 (`dictionary.json`, `Acronyms.json`) ב-`dictionaries/` שתחת שורש הנתונים של המשתמש.
-אם העברתם את הספרייה לכונן אחר — העבירו את הנתיב ב-`--db`/`--index`.
+אם הנתיבים לא זוהו או שהאינדקס הוגדר בנפרד באפליקציה, אפשר לציין אותם ב-`--db`/`--index`.
 
 `--snapshot` פותח את ה-DB עם `immutable=1` (snapshot סגור; אחרת פתיחה read-only מודעת-WAL).
 

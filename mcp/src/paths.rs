@@ -4,7 +4,7 @@
 //!   1. explicit flags:  --db / --index / --lexical-db / --dictionaries-dir
 //!   2. env vars:        OTZARIA_DB / OTZARIA_INDEX / OTZARIA_LEXICAL_DB / OTZARIA_DICTIONARIES_DIR
 //!   3. --data-dir / OTZARIA_DATA_DIR  (two supported layouts, see below)
-//!   4. per-OS defaults (see below).
+//!   4. Windows app-recorded database directory, then per-OS defaults (see below).
 //!
 //! Per-OS data roots, per-user install first, then system-wide install:
 //! - Windows: `%APPDATA%\otzaria`, then `%ProgramData%\otzaria`
@@ -24,7 +24,7 @@
 //! `<data root>/dictionaries`.
 
 use anyhow::{bail, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Overrides collected from CLI flags and env vars, before resolution.
 #[derive(Debug, Default, Clone)]
@@ -67,8 +67,11 @@ impl PathArgs {
     }
 
     pub fn resolve(self) -> Result<Paths> {
+        self.resolve_with_roots(&os_data_roots())
+    }
+
+    fn resolve_with_roots(self, roots: &[PathBuf]) -> Result<Paths> {
         let dd = self.data_dir.as_deref();
-        let roots = os_data_roots();
 
         // --- seforim.db (required) ---
         let db = if let Some(p) = self.db {
@@ -85,18 +88,23 @@ impl PathArgs {
                 candidates.push(d.join("otzaria").join("seforim.db")); // download-root layout
                 candidates.push(d.join("seforim.db")); // library-dir layout
             }
-            for r in &roots {
-                candidates.push(r.join("books").join("seforim.db"));
-                candidates.push(r.join("books").join("אוצריא").join("seforim.db"));
-                candidates.push(r.join("seforim.db"));
-            }
-            first_file(&candidates).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "could not locate seforim.db. Pass --db <path> or --data-dir <otzaria root>. \
-                     Tried: {}",
-                    display_list(&candidates)
-                )
-            })?
+            first_file(&candidates)
+                .or_else(|| roots.iter().find_map(|r| recorded_database(r)))
+                .or_else(|| {
+                    for r in roots {
+                        candidates.push(r.join("books").join("seforim.db"));
+                        candidates.push(r.join("books").join("אוצריא").join("seforim.db"));
+                        candidates.push(r.join("seforim.db"));
+                    }
+                    first_file(&candidates)
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "could not locate seforim.db. Pass --db <path> or --data-dir <otzaria root>. \
+                         Tried: {}",
+                        display_list(&candidates)
+                    )
+                })?
         };
 
         // --- Tantivy index dir (optional; a Tantivy index has a meta.json) ---
@@ -122,7 +130,7 @@ impl PathArgs {
                     candidates.push(gp.join("index"));
                 }
             }
-            for r in &roots {
+            for r in roots {
                 candidates.push(r.join("index"));
             }
             first_index_dir(&candidates)
@@ -153,7 +161,7 @@ impl PathArgs {
                     candidates.push(gp.join("dictionaries"));
                 }
             }
-            for r in &roots {
+            for r in roots {
                 candidates.push(r.join("dictionaries"));
             }
             candidates
@@ -169,6 +177,22 @@ impl PathArgs {
             snapshot: self.snapshot,
         })
     }
+}
+
+/// Otzaria on Windows writes the effective DB directory, including any library
+/// subfolder, as UTF-8 with a BOM for its installer.
+fn recorded_database(root: &Path) -> Option<PathBuf> {
+    let record = std::fs::read_to_string(root.join("library_database_path.txt")).ok()?;
+    let dir = Path::new(
+        record
+            .trim_start_matches('\u{feff}')
+            .trim_end_matches(['\r', '\n']),
+    );
+    if !dir.is_absolute() {
+        return None;
+    }
+    let db = dir.join("seforim.db");
+    db.is_file().then_some(db)
 }
 
 fn first_file(candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -263,6 +287,68 @@ mod tests {
             paths.dictionaries_dir.as_deref(),
             Some(root.join("dictionaries").as_path())
         );
+    }
+
+    #[test]
+    fn recorded_library_wins_over_old_default_and_keeps_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("profile");
+        let old_db = profile.join("books").join("seforim.db");
+        std::fs::create_dir_all(old_db.parent().unwrap()).unwrap();
+        std::fs::write(&old_db, b"").unwrap();
+        let moved_root = dir.path().join("ספרייה חדשה");
+        let moved_library = moved_root.join("books");
+        let moved_db = moved_library.join("seforim.db");
+        let index = moved_root.join("index");
+        std::fs::create_dir_all(&moved_library).unwrap();
+        std::fs::write(&moved_db, b"").unwrap();
+        std::fs::create_dir_all(&index).unwrap();
+        std::fs::write(index.join("meta.json"), b"{}").unwrap();
+        let old_index = profile.join("index");
+        std::fs::create_dir_all(&old_index).unwrap();
+        std::fs::write(old_index.join("meta.json"), b"{}").unwrap();
+        let lexical_db = moved_library.join("lexical.db");
+        std::fs::write(&lexical_db, b"").unwrap();
+        let record = profile.join("library_database_path.txt");
+        let roots = [profile.clone()];
+        std::fs::write(&record, format!("\u{feff}{}\r\n", moved_library.display())).unwrap();
+
+        let paths = PathArgs::default().resolve_with_roots(&roots).unwrap();
+        assert_eq!(paths.db, moved_db);
+        assert_eq!(paths.index, Some(index));
+        assert_eq!(paths.lexical_db, Some(lexical_db));
+
+        let explicit = PathArgs {
+            db: Some(old_db.clone()),
+            ..PathArgs::default()
+        };
+        assert_eq!(explicit.resolve_with_roots(&roots).unwrap().db, old_db);
+
+        let download = dir.path().join("download");
+        std::fs::create_dir_all(&download).unwrap();
+        let download_db = download.join("seforim.db");
+        std::fs::write(&download_db, b"").unwrap();
+        let explicit = PathArgs {
+            data_dir: Some(download),
+            ..PathArgs::default()
+        };
+        assert_eq!(explicit.resolve_with_roots(&roots).unwrap().db, download_db);
+
+        for invalid in [
+            b"books".to_vec(),
+            dir.path()
+                .join("missing")
+                .display()
+                .to_string()
+                .into_bytes(),
+            vec![0xff],
+        ] {
+            std::fs::write(&record, invalid).unwrap();
+            assert_eq!(
+                PathArgs::default().resolve_with_roots(&roots).unwrap().db,
+                old_db
+            );
+        }
     }
 
     #[test]

@@ -20,7 +20,7 @@ USAGE:
 
 Transport: stdio (MCP JSON-RPC on stdin/stdout; logs go to stderr).
 
-PATH OPTIONS (precedence: flags > env > --data-dir > per-OS defaults):
+PATH OPTIONS (precedence: flags > env > --data-dir > auto-detection):
     --db <path>           Path to seforim.db            [env: OTZARIA_DB]
     --index <path>        Path to the Tantivy index dir [env: OTZARIA_INDEX]
     --lexical-db <path>   Path to lexical.db (fuzzy)    [env: OTZARIA_LEXICAL_DB]
@@ -31,6 +31,7 @@ PATH OPTIONS (precedence: flags > env > --data-dir > per-OS defaults):
                             <root>/otzaria/seforim.db + <root>/index   (download root)
                             <root>/seforim.db          + <root>/index   (library dir)
                                                         [env: OTZARIA_DATA_DIR]
+    (Windows first checks the active DB directory recorded by Otzaria.)
     (defaults: %APPDATA%\\otzaria then %ProgramData%\\otzaria on Windows;
      ~/Library/Application Support/otzaria then /Library/Application Support/otzaria
      on macOS; ~/.local/share/otzaria then /var/lib/otzaria on Linux —
