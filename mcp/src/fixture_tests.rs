@@ -373,7 +373,9 @@ fn protected_book_text_is_limited_like_the_apps_copy_limit() {
     let protected = db.get_text(3, 0, 200, true, None).unwrap().unwrap();
     assert_eq!(protected.lines.len(), 40);
     assert_eq!(protected.next_line_index, Some(40));
+    assert_eq!(protected.protection_level, Some(2));
     let free = db.get_text(1, 0, 200, true, None).unwrap().unwrap();
     assert_eq!(free.lines.len(), 60);
     assert_eq!(free.next_line_index, None);
+    assert_eq!(free.protection_level, None);
 }

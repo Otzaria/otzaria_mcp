@@ -321,6 +321,8 @@ pub struct Caps {
     pub book_dependence: bool,
     pub book_generation: bool,
     pub alt_toc: bool,
+    /// `book_protection`: publisher restrictions (the app's `BookProtection`).
+    pub book_protection: bool,
 }
 
 impl Caps {
@@ -374,6 +376,7 @@ impl Caps {
                 && book_cols.contains("collectiveTitleHe"),
             book_generation: t("book_generation") && t("generation"),
             alt_toc: t("alt_toc_structure") && t("alt_toc_entry"),
+            book_protection: t("book_protection"),
         })
     }
 }
@@ -1079,6 +1082,25 @@ impl Db {
         let Some((book_title, total_lines)) = book else {
             return Ok(None);
         };
+        // As the app's `BookProtection`: a protected book leaves the reader at most
+        // `copySegmentLimit` (40) lines per action.
+        let protection_level: Option<i64> = if self.caps.book_protection {
+            inner
+                .conn
+                .query_row(
+                    "SELECT level FROM book_protection WHERE bookId = ?1 AND level > 0",
+                    [book_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        let limit = if protection_level.is_some() {
+            limit.min(PROTECTED_LINE_LIMIT)
+        } else {
+            limit
+        };
 
         let (sql, version_info) = match version {
             None => (
@@ -1193,6 +1215,7 @@ impl Db {
             book_title,
             total_lines,
             version: version_info,
+            protection_level,
             lines,
             next_line_index,
         }))
@@ -1758,9 +1781,15 @@ pub struct GetTextResult {
     pub total_lines: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<VersionRef>,
+    /// Publisher protection level (`book_protection`); text is limited to 40 lines per call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protection_level: Option<i64>,
     pub lines: Vec<TextLine>,
     pub next_line_index: Option<i64>,
 }
+
+/// The app's `BookProtection.copySegmentLimit`.
+const PROTECTED_LINE_LIMIT: i64 = 40;
 
 #[derive(Debug, Serialize)]
 pub struct Connections {
