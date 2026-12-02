@@ -1061,6 +1061,29 @@ impl Db {
         Ok(out)
     }
 
+    /// Maximum lines a protected book can return per text call. Callers that add
+    /// context before a requested line must fit that context inside this budget.
+    pub fn text_line_limit(&self, book_id: i64) -> Result<Option<i64>> {
+        let inner = self.lock()?;
+        Ok(self
+            .protection_level(&inner, book_id)?
+            .map(|_| PROTECTED_LINE_LIMIT))
+    }
+
+    fn protection_level(&self, inner: &Inner, book_id: i64) -> Result<Option<i64>> {
+        if !self.caps.book_protection {
+            return Ok(None);
+        }
+        Ok(inner
+            .conn
+            .query_row(
+                "SELECT level FROM book_protection WHERE bookId = ?1 AND level > 0",
+                [book_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     // ── get_text ─────────────────────────────────────────────────────────────
     pub fn get_text(
         &self,
@@ -1084,18 +1107,7 @@ impl Db {
         };
         // As the app's `BookProtection`: a protected book leaves the reader at most
         // `copySegmentLimit` (40) lines per action.
-        let protection_level: Option<i64> = if self.caps.book_protection {
-            inner
-                .conn
-                .query_row(
-                    "SELECT level FROM book_protection WHERE bookId = ?1 AND level > 0",
-                    [book_id],
-                    |r| r.get(0),
-                )
-                .optional()?
-        } else {
-            None
-        };
+        let protection_level = self.protection_level(&inner, book_id)?;
         let limit = if protection_level.is_some() {
             limit.min(PROTECTED_LINE_LIMIT)
         } else {
