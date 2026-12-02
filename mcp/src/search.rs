@@ -1008,6 +1008,10 @@ mod tests {
                 slug: "otzarya-unofficial-books".into(),
                 id: 142,
             },
+            BookKey::Attached {
+                slug: "ספרים".into(),
+                id: 10,
+            },
         ] {
             assert_eq!(BookKey::parse_link(&key.link(7)), Some((key, 7)));
         }

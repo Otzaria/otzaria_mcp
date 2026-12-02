@@ -526,9 +526,11 @@ fn invalid(e: impl std::fmt::Display) -> ErrorData {
 
 /// `get_text`'s read window: the `before` lines ahead of the starting line come on
 /// top of `limit`, at most 200 lines in all. Returns (start, limit).
-fn text_window(line_index: i64, before: i64, limit: i64) -> (i64, i64) {
+fn text_window(line_index: i64, before: i64, limit: i64, max_lines: i64) -> (i64, i64) {
+    // Leave at least one line for the requested address within a protected budget.
+    let before = before.min(max_lines - 1);
     let start = (line_index.max(0) - before).max(0);
-    (start, (limit + (line_index.max(0) - start)).min(200))
+    (start, (limit + (line_index.max(0) - start)).min(max_lines))
 }
 
 // ── tools ─────────────────────────────────────────────────────────────────────
@@ -691,10 +693,11 @@ impl OtzariaServer {
             .map_err(admission_error)?;
         let before = i64::from(p.before.unwrap_or(0).min(40));
         let limit = p.limit.unwrap_or(50).clamp(1, 200) as i64;
-        let (line_index, limit) = text_window(line_index, before, limit);
         let strip_html = p.strip_html.unwrap_or(true);
         let version = p.version.filter(|v| !v.trim().is_empty());
         let (snap, result) = run_blocking(admitted, self.lib.clone(), move |_snap, db| {
+            let cap = db.text_line_limit(book_id)?.unwrap_or(200);
+            let (line_index, limit) = text_window(line_index, before, limit, cap);
             db.get_text(book_id, line_index, limit, strip_html, version.as_deref())
         })
         .await?;
@@ -1434,13 +1437,15 @@ mod tests {
 
     #[test]
     fn get_text_window_keeps_before_on_top_of_limit_without_overflow() {
-        assert_eq!(text_window(10, 40, 50), (0, 60));
-        assert_eq!(text_window(100, 40, 50), (60, 90));
-        assert_eq!(text_window(100, 40, 200), (60, 200));
-        assert_eq!(text_window(-5, 3, 10), (0, 10));
+        assert_eq!(text_window(10, 40, 50, 200), (0, 60));
+        assert_eq!(text_window(100, 40, 50, 200), (60, 90));
+        assert_eq!(text_window(100, 40, 200, 200), (60, 200));
+        assert_eq!(text_window(-5, 3, 10, 200), (0, 10));
         // otzaria://open/book/1?index=9223372036854775807 reaches here unchanged
-        assert_eq!(text_window(i64::MAX, 0, 50), (i64::MAX, 50));
-        assert_eq!(text_window(i64::MAX, 40, 200), (i64::MAX - 40, 200));
+        assert_eq!(text_window(i64::MAX, 0, 50, 200), (i64::MAX, 50));
+        assert_eq!(text_window(i64::MAX, 40, 200, 200), (i64::MAX - 40, 200));
+        assert_eq!(text_window(100, 40, 1, 40), (61, 40));
+        assert_eq!(text_window(100, 40, 200, 40), (61, 40));
     }
 
     #[test]
