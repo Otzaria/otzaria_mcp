@@ -527,6 +527,17 @@ impl Db {
             book_ids: linked_book_ids,
         };
         let mut inner = self.lock()?;
+        for t in types.unwrap_or_default() {
+            let known: bool = t == "SOURCE"
+                || inner.conn.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM connection_type WHERE name = ?1)",
+                    [t],
+                    |r| r.get(0),
+                )?;
+            if !known {
+                anyhow::bail!("unknown connection type {t:?} (see library_info)");
+            }
+        }
         let mut rows = Vec::new();
         if want_out && want_in {
             let offset = offset.max(0);

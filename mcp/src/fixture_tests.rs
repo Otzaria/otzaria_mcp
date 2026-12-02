@@ -321,3 +321,21 @@ fn both_directions_use_one_offset_over_a_stable_combined_list() {
     assert_eq!(p3[0].link_id, all[2].link_id);
     assert!(p4.is_empty());
 }
+
+#[test]
+fn unknown_connection_type_is_rejected_not_an_empty_list() {
+    let db = fixture_db();
+    // A misspelled type ("COMMENTARIES") must not read as "this line has no links".
+    let types = vec!["COMMENTARIES".to_string()];
+    let err = db
+        .get_links(1, None, Some(&types), None, "outgoing", 10, 0)
+        .expect_err("unknown connection type");
+    assert!(err.to_string().contains("COMMENTARIES"), "{err}");
+    // Known types, including the app's virtual SOURCE view, still work.
+    for t in ["COMMENTARY", "SOURCE"] {
+        let types = vec![t.to_string()];
+        assert!(db
+            .get_links(1, None, Some(&types), None, "both", 10, 0)
+            .is_ok());
+    }
+}
