@@ -657,8 +657,12 @@ impl OtzariaServer {
         Parameters(p): Parameters<GetTextParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        let (book_id, line_index) = match p.url.as_deref().map(str::trim).filter(|u| !u.is_empty())
-        {
+        if p.url.is_some() && (p.book_id.is_some() || p.line_index.is_some()) {
+            return Err(invalid(
+                "give either url or book_id (+ line_index), not both",
+            ));
+        }
+        let (book_id, line_index) = match p.url.as_deref() {
             Some(url) => match search::BookKey::parse_link(url) {
                 Some((search::BookKey::Official(id), line)) => (id, line),
                 Some(_) => {

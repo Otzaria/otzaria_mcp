@@ -499,9 +499,27 @@ async fn get_text_reads_a_library_link() {
     for (id, url) in [
         (3, "otzaria://open/book/1?source=user&index=0"),
         (4, "otzaria://open/book/x"),
+        (5, "otzaria://open/book/1?%73ource=user&index=0"),
+        (6, "otzaria://open/book/1?source=official&source=user"),
+        (7, "otzaria://open/book/1?source="),
     ] {
         let (id, params) = call(id, json!({ "url": url }));
         let response = request(&mut reader, &mut writer, id, "tools/call", params).await;
         assert!(response.get("error").is_some(), "{url}: {response}");
+    }
+    for (id, arguments) in [
+        (
+            8,
+            json!({"url": "otzaria://open/book/1?index=2", "book_id": 2}),
+        ),
+        (
+            9,
+            json!({"url": "otzaria://open/book/1?index=2", "line_index": 3}),
+        ),
+        (10, json!({"url": "", "book_id": 1})),
+    ] {
+        let (id, params) = call(id, arguments);
+        let response = request(&mut reader, &mut writer, id, "tools/call", params).await;
+        assert!(response.get("error").is_some(), "{response}");
     }
 }

@@ -773,56 +773,62 @@ impl BookKey {
     /// Read a link back: `otzaria://open/book/<id>?[source=user|db:<slug>&]index=<line>`
     /// -> the book's key and the line index (0 without `index`).
     pub fn parse_link(url: &str) -> Option<(BookKey, i64)> {
-        let rest = url.trim().strip_prefix("otzaria://open/book/")?;
+        let url = url.trim().split('#').next()?;
+        let rest = url.strip_prefix("otzaria://open/book/")?;
         let (id, query) = rest.split_once('?').unwrap_or((rest, ""));
         let id: i64 = id.trim_end_matches('/').parse().ok()?;
+        if id <= 0 {
+            return None;
+        }
         let (mut source, mut index) = (None, None);
         for pair in query.split('&') {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            let v = percent_decode(v);
-            match k {
-                "source" if source.is_none() && !v.is_empty() => source = Some(v),
-                "index" if index.is_none() && !v.is_empty() => index = Some(v),
+            let k = percent_decode(k)?;
+            let v = percent_decode(v)?;
+            match k.as_str() {
+                "source" if source.is_none() => source = Some(v),
+                "index" if index.is_none() => index = Some(v),
+                // Reject ambiguous selectors instead of reading the wrong source or line.
+                "source" | "index" => return None,
                 _ => {}
             }
         }
         let line = match index {
-            Some(v) => v.trim().parse().ok()?,
-            None => 0,
+            Some(v) if !v.trim().is_empty() => v.trim().parse().ok()?,
+            _ => 0,
         };
         let key = match source.as_deref().map(str::trim) {
-            None | Some("") | Some("official") => BookKey::Official(id),
-            Some("user") => BookKey::User(id),
-            Some(s) => BookKey::Attached {
-                slug: s.strip_prefix("db:").filter(|x| !x.is_empty())?.to_string(),
-                id,
-            },
+            None => BookKey::Official(id),
+            Some(s) if s.eq_ignore_ascii_case("official") => BookKey::Official(id),
+            Some(s) if s.eq_ignore_ascii_case("user") => BookKey::User(id),
+            Some(s) if s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("db:")) => {
+                let slug = s.get(3..).filter(|slug| !slug.is_empty())?;
+                BookKey::Attached {
+                    slug: slug.to_string(),
+                    id,
+                }
+            }
+            Some(_) => return None,
         };
         Some((key, line))
     }
 }
 
-fn percent_decode(s: &str) -> String {
+fn percent_decode(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        let hex = (b[i] == b'%' && i + 2 < b.len())
-            .then(|| std::str::from_utf8(&b[i + 1..i + 3]).ok())
-            .flatten()
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match hex {
-            Some(v) => {
-                out.push(v);
-                i += 3;
-            }
-            None => {
-                out.push(if b[i] == b'+' { b' ' } else { b[i] });
-                i += 1;
-            }
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(if b[i] == b'+' { b' ' } else { b[i] });
+            i += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out).ok()
 }
 
 /// Where a hit lives, from its index key.
@@ -1025,6 +1031,33 @@ mod tests {
             None
         );
         assert_eq!(BookKey::parse_link("https://example.com"), None);
+    }
+
+    #[test]
+    fn links_decode_parameter_names_and_reject_ambiguous_sources() {
+        assert_eq!(
+            BookKey::parse_link("otzaria://open/book/1?%73ource=user&%69ndex=7"),
+            Some((BookKey::User(1), 7))
+        );
+        assert_eq!(
+            BookKey::parse_link("otzaria://open/book/1?source=USER&index=7#selection"),
+            Some((BookKey::User(1), 7))
+        );
+        for query in [
+            "source=official&source=user",
+            "source=official&%73ource=user",
+            "source=",
+            "index=1&index=2",
+            "source=%FF",
+            "source=%",
+        ] {
+            assert_eq!(
+                BookKey::parse_link(&format!("otzaria://open/book/1?{query}")),
+                None,
+                "{query}"
+            );
+        }
+        assert_eq!(BookKey::parse_link("otzaria://open/book/0"), None);
     }
 
     #[test]
