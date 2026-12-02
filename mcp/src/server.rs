@@ -56,11 +56,20 @@ pub struct LookupTitleParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct GetTextParams {
-    /// Book id (from search_books / resolve_ref / full_text_search).
-    pub book_id: i64,
+    /// Book id (from search_books / resolve_ref / full_text_search). Give either book_id
+    /// (+ line_index) or url.
+    #[serde(default)]
+    pub book_id: Option<i64>,
     /// 0-based line index to start from (a line address, NOT a page offset). Default 0.
     #[serde(default)]
     pub line_index: Option<i64>,
+    /// An otzaria:// link instead of book_id + line_index, as full_text_search returns it
+    /// (otzaria://open/book/<id>?index=<line>).
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Lines to include before the starting line (default 0, max 40).
+    #[serde(default)]
+    pub before: Option<u32>,
     /// Number of lines to return (default 50, capped at 200).
     #[serde(default)]
     pub limit: Option<u32>,
@@ -515,6 +524,15 @@ fn invalid(e: impl std::fmt::Display) -> ErrorData {
     ErrorData::invalid_params(e.to_string(), None)
 }
 
+/// `get_text`'s read window: the `before` lines ahead of the starting line come on
+/// top of `limit`, at most 200 lines in all. Returns (start, limit).
+fn text_window(line_index: i64, before: i64, limit: i64, max_lines: i64) -> (i64, i64) {
+    // Leave at least one line for the requested address within a protected budget.
+    let before = before.min(max_lines - 1);
+    let start = (line_index.max(0) - before).max(0);
+    (start, (limit + (line_index.max(0) - start)).min(max_lines))
+}
+
 // ── tools ─────────────────────────────────────────────────────────────────────
 
 #[tool_router]
@@ -626,11 +644,13 @@ impl OtzariaServer {
 
     #[tool(
         name = "get_text",
-        description = "Retrieve lines of a book by book_id starting at a 0-based line_index (decodes the \
-                       library's compressed text and restores schema-7 footnote bodies). Returns each line's heRef and content, total_lines, and \
-                       next_line_index for paging. line_index is a line address (the value full_text_search / \
-                       resolve_ref / get_book_toc return), not a page number. Pass `version` to read another \
-                       edition listed in get_book_info.versions. A publisher-protected book returns at most \
+        description = "Retrieve lines of a book by book_id starting at a 0-based line_index, or by an \
+                       otzaria:// link (`url`) as full_text_search returns it, with `before` lines ahead of it \
+                       (decodes the library's compressed text and restores schema-7 footnote bodies). Returns \
+                       each line's heRef and content, total_lines, and next_line_index for paging. line_index \
+                       is a line address (the value full_text_search / resolve_ref / get_book_toc return), not \
+                       a page number. Pass `version` to read another edition listed in \
+                       get_book_info.versions. A publisher-protected book returns at most \
                        40 lines per call (the app's copy limit) and reports protection_level.",
         annotations(read_only_hint = true)
     )]
@@ -639,18 +659,45 @@ impl OtzariaServer {
         Parameters(p): Parameters<GetTextParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        if p.url.is_some() && (p.book_id.is_some() || p.line_index.is_some()) {
+            return Err(invalid(
+                "give either url or book_id (+ line_index), not both",
+            ));
+        }
+        let (book_id, line_index) = match p.url.as_deref() {
+            Some(url) => match search::BookKey::parse_link(url) {
+                Some((search::BookKey::Official(id), line)) => (id, line),
+                Some(_) => {
+                    return Err(invalid(format!(
+                        "{url} is a personal book or an attached database's, which are not in \
+                         seforim.db"
+                    )))
+                }
+                None => {
+                    return Err(invalid(format!(
+                    "not an otzaria:// book link: {url:?} (otzaria://open/book/<id>?index=<line>)"
+                )))
+                }
+            },
+            None => (
+                p.book_id
+                    .ok_or_else(|| invalid("give book_id (+ line_index) or url"))?,
+                p.line_index.unwrap_or(0),
+            ),
+        };
         let admitted = self
             .lib
             .read_admission()
             .acquire(context.ct)
             .await
             .map_err(admission_error)?;
-        let line_index = p.line_index.unwrap_or(0).max(0);
+        let before = i64::from(p.before.unwrap_or(0).min(40));
         let limit = p.limit.unwrap_or(50).clamp(1, 200) as i64;
         let strip_html = p.strip_html.unwrap_or(true);
-        let book_id = p.book_id;
         let version = p.version.filter(|v| !v.trim().is_empty());
         let (snap, result) = run_blocking(admitted, self.lib.clone(), move |_snap, db| {
+            let cap = db.text_line_limit(book_id)?.unwrap_or(200);
+            let (line_index, limit) = text_window(line_index, before, limit, cap);
             db.get_text(book_id, line_index, limit, strip_html, version.as_deref())
         })
         .await?;
@@ -1386,7 +1433,20 @@ fn search_offset(offset: Option<u32>) -> Result<u32, ErrorData> {
 
 #[cfg(test)]
 mod tests {
-    use super::{facet_segment, required_text, search_offset, MAX_SEARCH_OFFSET};
+    use super::{facet_segment, required_text, search_offset, text_window, MAX_SEARCH_OFFSET};
+
+    #[test]
+    fn get_text_window_keeps_before_on_top_of_limit_without_overflow() {
+        assert_eq!(text_window(10, 40, 50, 200), (0, 60));
+        assert_eq!(text_window(100, 40, 50, 200), (60, 90));
+        assert_eq!(text_window(100, 40, 200, 200), (60, 200));
+        assert_eq!(text_window(-5, 3, 10, 200), (0, 10));
+        // otzaria://open/book/1?index=9223372036854775807 reaches here unchanged
+        assert_eq!(text_window(i64::MAX, 0, 50, 200), (i64::MAX, 50));
+        assert_eq!(text_window(i64::MAX, 40, 200, 200), (i64::MAX - 40, 200));
+        assert_eq!(text_window(100, 40, 1, 40), (61, 40));
+        assert_eq!(text_window(100, 40, 200, 40), (61, 40));
+    }
 
     #[test]
     fn legacy_book_versions_keep_titles_and_expose_details_separately() {

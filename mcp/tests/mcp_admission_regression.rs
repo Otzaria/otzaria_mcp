@@ -473,3 +473,88 @@ async fn watcher_refreshes_after_entering_a_full_search_queue() {
     lib.shutdown();
     watcher.abort();
 }
+
+#[tokio::test]
+async fn get_text_reads_a_library_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("test.db");
+    drop(reference_fixture(&path));
+    let lib = library(path);
+    let (mut reader, mut writer) = client(lib).await;
+    let call =
+        |id: u32, arguments: Value| (id, json!({"name": "get_text", "arguments": arguments}));
+    let (id, params) = call(
+        2,
+        json!({"url": "otzaria://open/book/1?index=2", "before": 1, "limit": 1}),
+    );
+    let response = request(&mut reader, &mut writer, id, "tools/call", params).await;
+    let text = payload(&response);
+    let lines = text["lines"].as_array().unwrap();
+    let indexes: Vec<i64> = lines
+        .iter()
+        .map(|l| l["line_index"].as_i64().unwrap())
+        .collect();
+    assert_eq!(indexes, vec![1, 2], "{text}");
+
+    for (id, url) in [
+        (3, "otzaria://open/book/1?source=user&index=0"),
+        (4, "otzaria://open/book/x"),
+        (5, "otzaria://open/book/1?%73ource=user&index=0"),
+        (6, "otzaria://open/book/1?source=official&source=user"),
+        (7, "otzaria://open/book/1?source="),
+    ] {
+        let (id, params) = call(id, json!({ "url": url }));
+        let response = request(&mut reader, &mut writer, id, "tools/call", params).await;
+        assert!(response.get("error").is_some(), "{url}: {response}");
+    }
+    for (id, arguments) in [
+        (
+            8,
+            json!({"url": "otzaria://open/book/1?index=2", "book_id": 2}),
+        ),
+        (
+            9,
+            json!({"url": "otzaria://open/book/1?index=2", "line_index": 3}),
+        ),
+        (10, json!({"url": "", "book_id": 1})),
+    ] {
+        let (id, params) = call(id, arguments);
+        let response = request(&mut reader, &mut writer, id, "tools/call", params).await;
+        assert!(response.get("error").is_some(), "{response}");
+    }
+}
+
+#[tokio::test]
+async fn get_text_protected_context_keeps_the_requested_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("test.db");
+    let db = reference_fixture(&path);
+    db.execute_batch(
+        "CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY, level INTEGER);
+         INSERT INTO book_protection VALUES (1, 1);
+         DELETE FROM line;
+         UPDATE book SET totalLines = 120 WHERE id = 1;
+         WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i < 119)
+         INSERT INTO line SELECT i+1, 1, i, 'reference', 'content' FROM n;",
+    )
+    .unwrap();
+    drop(db);
+    let (mut reader, mut writer) = client(library(path)).await;
+    let response = request(
+        &mut reader,
+        &mut writer,
+        2,
+        "tools/call",
+        json!({"name": "get_text", "arguments": {
+            "url": "otzaria://open/book/1?index=100", "before": 40, "limit": 1
+        }}),
+    )
+    .await;
+    let text = payload(&response);
+    let lines = text["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 40, "{text}");
+    assert_eq!(lines.first().unwrap()["line_index"], 61);
+    assert_eq!(lines.last().unwrap()["line_index"], 100);
+    assert_eq!(text["next_line_index"], 101);
+    assert_eq!(text["protection_level"], 1);
+}
