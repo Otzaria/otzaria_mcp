@@ -1109,7 +1109,7 @@ impl Db {
         // `copySegmentLimit` (40) lines per action.
         let protection_level = self.protection_level(&inner, book_id)?;
         let limit = if protection_level.is_some() {
-            limit.min(PROTECTED_LINE_LIMIT)
+            limit.clamp(0, PROTECTED_LINE_LIMIT)
         } else {
             limit
         };

@@ -374,6 +374,11 @@ fn protected_book_text_is_limited_like_the_apps_copy_limit() {
     assert_eq!(protected.lines.len(), 40);
     assert_eq!(protected.next_line_index, Some(40));
     assert_eq!(protected.protection_level, Some(2));
+    // SQLite treats a negative LIMIT as unlimited; it must not bypass the cap.
+    for limit in [i64::MIN, -1, 0] {
+        let result = db.get_text(3, 0, limit, true, None).unwrap().unwrap();
+        assert!(result.lines.is_empty(), "limit={limit}");
+    }
     let free = db.get_text(1, 0, 200, true, None).unwrap().unwrap();
     assert_eq!(free.lines.len(), 60);
     assert_eq!(free.next_line_index, None);
