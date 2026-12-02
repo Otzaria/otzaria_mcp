@@ -697,9 +697,11 @@ impl OtzariaServer {
                        breaks). Modes: 'advanced' (default; word options: prefixes, suffixes, spelling, \
                        typos, partial word, Aramaic, acronyms, translation; scope; word_match; exclude_query), \
                        'exact', 'fuzzy'. Filters by category, book, era, author, base books. Paging with \
-                       offset/limit; optional grouping. Official hits return canonical book_id + line_index \
-                       (feed into get_text / get_links / get_commentaries); user, external and PDF hits are \
-                       marked by source.",
+                       offset/limit; optional grouping. Every hit carries its `source` (official, user, \
+                       attached, external, pdf); text hits also their line_index, a `book_uid` (id:<n>, \
+                       uid:<n>, db:<slug>:<n>) and an otzaria:// `link` that opens them in the app. book_id \
+                       is given for official hits only: it is the seforim.db id that get_text / get_links / \
+                       get_commentaries take.",
         annotations(read_only_hint = true)
     )]
     pub async fn full_text_search(
