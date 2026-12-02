@@ -558,3 +558,62 @@ async fn get_text_protected_context_keeps_the_requested_line() {
     assert_eq!(text["next_line_index"], 101);
     assert_eq!(text["protection_level"], 1);
 }
+
+#[tokio::test]
+async fn get_text_removes_nikud_like_the_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("test.db");
+    let db = reference_fixture(&path);
+    db.execute(
+        "UPDATE line SET content = '<b>בְּרֵאשִׁ֖ית</b> בָּרָ֣א' WHERE id = 2",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let lib = library(path);
+    let (mut reader, mut writer) = client(lib).await;
+    let mut contents = Vec::new();
+    for (id, args) in [
+        (2, json!({"book_id": 1, "line_index": 1, "limit": 1})),
+        (
+            3,
+            json!({"book_id": 1, "line_index": 1, "limit": 1, "remove_nikud": true}),
+        ),
+        (
+            4,
+            json!({"url": "otzaria://open/book/1?index=1", "limit": 1,
+                   "remove_nikud": true, "remove_teamim": false}),
+        ),
+        (
+            5,
+            json!({"book_id": 1, "line_index": 1, "limit": 1, "strip_html": false,
+                   "remove_nikud": true, "remove_teamim": true}),
+        ),
+        (
+            6,
+            json!({"book_id": 1, "line_index": 1, "limit": 1, "strip_html": false,
+                   "remove_nikud": false, "remove_teamim": true}),
+        ),
+        (
+            7,
+            json!({"book_id": 1, "line_index": 1, "limit": 1,
+                   "remove_nikud": false, "remove_teamim": false}),
+        ),
+    ] {
+        let response = request(
+            &mut reader,
+            &mut writer,
+            id,
+            "tools/call",
+            json!({"name": "get_text", "arguments": args}),
+        )
+        .await;
+        contents.push(payload(&response)["lines"][0]["content"].clone());
+    }
+    assert_eq!(contents[0], "בְּרֵאשִׁ֖ית בָּרָ֣א");
+    assert_eq!(contents[1], "בראשית ברא");
+    assert_eq!(contents[2], "בראש\u{0596}ית בר\u{05A3}א");
+    assert_eq!(contents[3], "<b>בראשית</b> ברא");
+    assert_eq!(contents[4], "<b>בְּרֵאשִׁית</b> בָּרָא");
+    assert_eq!(contents[5], contents[0]);
+}
