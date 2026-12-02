@@ -564,8 +564,11 @@ async fn get_text_removes_nikud_like_the_reader() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("test.db");
     let db = reference_fixture(&path);
-    db.execute("UPDATE line SET content = 'בְּרֵאשִׁ֖ית בָּרָ֣א' WHERE id = 2", [])
-        .unwrap();
+    db.execute(
+        "UPDATE line SET content = '<b>בְּרֵאשִׁ֖ית</b> בָּרָ֣א' WHERE id = 2",
+        [],
+    )
+    .unwrap();
     drop(db);
     let lib = library(path);
     let (mut reader, mut writer) = client(lib).await;
@@ -581,6 +584,21 @@ async fn get_text_removes_nikud_like_the_reader() {
             json!({"url": "otzaria://open/book/1?index=1", "limit": 1,
                    "remove_nikud": true, "remove_teamim": false}),
         ),
+        (
+            5,
+            json!({"book_id": 1, "line_index": 1, "limit": 1, "strip_html": false,
+                   "remove_nikud": true, "remove_teamim": true}),
+        ),
+        (
+            6,
+            json!({"book_id": 1, "line_index": 1, "limit": 1, "strip_html": false,
+                   "remove_nikud": false, "remove_teamim": true}),
+        ),
+        (
+            7,
+            json!({"book_id": 1, "line_index": 1, "limit": 1,
+                   "remove_nikud": false, "remove_teamim": false}),
+        ),
     ] {
         let response = request(
             &mut reader,
@@ -595,4 +613,7 @@ async fn get_text_removes_nikud_like_the_reader() {
     assert_eq!(contents[0], "בְּרֵאשִׁ֖ית בָּרָ֣א");
     assert_eq!(contents[1], "בראשית ברא");
     assert_eq!(contents[2], "בראש\u{0596}ית בר\u{05A3}א");
+    assert_eq!(contents[3], "<b>בראשית</b> ברא");
+    assert_eq!(contents[4], "<b>בְּרֵאשִׁית</b> בָּרָא");
+    assert_eq!(contents[5], contents[0]);
 }
