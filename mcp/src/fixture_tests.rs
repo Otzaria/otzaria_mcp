@@ -339,3 +339,94 @@ fn unknown_connection_type_is_rejected_not_an_empty_list() {
             .is_ok());
     }
 }
+
+#[test]
+fn protected_book_text_is_limited_like_the_apps_copy_limit() {
+    // The app (`BookProtection.copySegmentLimit`) lets a protected book (level >= 1)
+    // leave the reader at most 40 lines per action; unprotected books are not limited.
+    let db = fixture_db_with(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY NOT NULL, level INTEGER NOT NULL);
+             INSERT INTO book_protection VALUES (3, 2);
+             UPDATE book SET totalLines = 60 WHERE id IN (1, 3);",
+        )
+        .unwrap();
+        for i in 1..60 {
+            for book in [1, 3] {
+                if book == 1 && i < 3 {
+                    continue; // the fixture already has base lines 0..=2
+                }
+                let id = book * 1000 + i;
+                conn.execute(
+                    "INSERT INTO line VALUES (?1, ?2, ?3, NULL, 0)",
+                    rusqlite::params![id, book, i],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO line_content VALUES (?1, 'שורה')",
+                    rusqlite::params![id],
+                )
+                .unwrap();
+            }
+        }
+    });
+    let protected = db.get_text(3, 0, 200, true, None).unwrap().unwrap();
+    assert_eq!(protected.lines.len(), 40);
+    assert_eq!(protected.next_line_index, Some(40));
+    assert_eq!(protected.protection_level, Some(2));
+    // SQLite treats a negative LIMIT as unlimited; it must not bypass the cap.
+    for limit in [i64::MIN, -1, 0] {
+        let result = db.get_text(3, 0, limit, true, None).unwrap().unwrap();
+        assert!(result.lines.is_empty(), "limit={limit}");
+    }
+    let free = db.get_text(1, 0, 200, true, None).unwrap().unwrap();
+    assert_eq!(free.lines.len(), 60);
+    assert_eq!(free.next_line_index, None);
+    assert_eq!(free.protection_level, None);
+}
+
+#[test]
+fn protection_budget_matches_levels_and_applies_to_alternate_versions() {
+    for level in [-1, 0, 1, 2, 99] {
+        let db = fixture_db_with(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY, level INTEGER NOT NULL);
+                 UPDATE book SET totalLines = 60 WHERE id = 1;",
+            )
+            .unwrap();
+            conn.execute("INSERT INTO book_protection VALUES (1, ?1)", [level])
+                .unwrap();
+            for i in 3..60 {
+                let id = 1000 + i;
+                conn.execute(
+                    "INSERT INTO line VALUES (?1, 1, ?2, 'סעיף', 0)",
+                    rusqlite::params![id, i],
+                )
+                .unwrap();
+                conn.execute("INSERT INTO line_content VALUES (?1, 'שורה')", [id])
+                    .unwrap();
+            }
+        });
+        let cap = if level > 0 { Some(40) } else { None };
+        assert_eq!(db.text_line_limit(1).unwrap(), cap);
+        for version in [None, Some("Plain")] {
+            for requested in [1, 39, 40, 41, 200] {
+                let result = db
+                    .get_text(1, 0, requested, true, version)
+                    .unwrap()
+                    .unwrap();
+                let expected = requested.min(cap.unwrap_or(60)).min(60);
+                assert_eq!(
+                    result.lines.len() as i64,
+                    expected,
+                    "level={level}, version={version:?}"
+                );
+                assert_eq!(result.protection_level, (level > 0).then_some(level));
+                assert_eq!(result.next_line_index, (expected < 60).then_some(expected));
+                let value = serde_json::to_value(result).unwrap();
+                assert_eq!(value.get("protection_level").is_some(), level > 0);
+            }
+        }
+    }
+    assert_eq!(fixture_db().text_line_limit(1).unwrap(), None);
+}

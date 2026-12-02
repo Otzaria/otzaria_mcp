@@ -630,7 +630,8 @@ impl OtzariaServer {
                        library's compressed text and restores schema-7 footnote bodies). Returns each line's heRef and content, total_lines, and \
                        next_line_index for paging. line_index is a line address (the value full_text_search / \
                        resolve_ref / get_book_toc return), not a page number. Pass `version` to read another \
-                       edition listed in get_book_info.versions.",
+                       edition listed in get_book_info.versions. A publisher-protected book returns at most \
+                       40 lines per call (the app's copy limit) and reports protection_level.",
         annotations(read_only_hint = true)
     )]
     pub async fn get_text(
