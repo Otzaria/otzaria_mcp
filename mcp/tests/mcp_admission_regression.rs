@@ -525,38 +525,142 @@ async fn get_text_reads_a_library_link() {
 }
 
 #[tokio::test]
-async fn get_text_protected_context_keeps_the_requested_line() {
+async fn protected_book_text_is_refused_and_ref_snippets_are_withheld() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("test.db");
     let db = reference_fixture(&path);
     db.execute_batch(
         "CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY, level INTEGER);
-         INSERT INTO book_protection VALUES (1, 1);
-         DELETE FROM line;
-         UPDATE book SET totalLines = 120 WHERE id = 1;
-         WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i < 119)
-         INSERT INTO line SELECT i+1, 1, i, 'reference', 'content' FROM n;",
+         INSERT INTO book_protection VALUES (1, 1);",
     )
     .unwrap();
     drop(db);
     let (mut reader, mut writer) = client(library(path)).await;
+    for (id, name, arguments) in [
+        (2, "get_text", json!({"book_id": 1, "limit": 1})),
+        (
+            3,
+            "get_text",
+            json!({"url": "otzaria://open/book/1?index=2"}),
+        ),
+        (
+            4,
+            "get_line_anchors",
+            json!({"book_id": 1, "line_index": 0}),
+        ),
+    ] {
+        let response = request(
+            &mut reader,
+            &mut writer,
+            id,
+            "tools/call",
+            json!({"name": name, "arguments": arguments}),
+        )
+        .await;
+        let error = &response["error"];
+        assert_eq!(error["data"]["reason"], "book_protected", "{response}");
+        assert_eq!(error["data"]["book_id"], 1);
+        assert_eq!(error["data"]["protection_level"], 1);
+    }
+    for (id, name, arguments) in [
+        (5, "resolve_ref", json!({"reference": "אוצר חכמה"})),
+        (
+            6,
+            "resolve_refs",
+            json!({"references": ["אוצר חכמה"], "snippets": true}),
+        ),
+    ] {
+        let response = request(
+            &mut reader,
+            &mut writer,
+            id,
+            "tools/call",
+            json!({"name": name, "arguments": arguments}),
+        )
+        .await;
+        let body = payload(&response);
+        let candidates = body["candidates"]
+            .as_array()
+            .or_else(|| body["results"][0]["candidates"].as_array())
+            .unwrap();
+        assert!(!candidates.is_empty(), "{body}");
+        for candidate in candidates {
+            assert_eq!(candidate["snippet"], "", "{body}");
+            assert_eq!(candidate["text_restricted"], true, "{body}");
+        }
+    }
+}
+
+/// The engine reads seforim.db by itself, so the tool must filter what it returns.
+#[tokio::test]
+async fn full_text_search_withholds_snippets_of_protected_books() {
+    use search_engine::api::search_engine::{configure_line_source, SearchEngine, TextStorage};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("seforim.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE book (id INTEGER PRIMARY KEY, title TEXT, totalLines INTEGER);
+         CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER,
+                            heRef TEXT, content TEXT);
+         CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY, level INTEGER);
+         INSERT INTO book VALUES (1, 'מוגן', 1), (2, 'חופשי', 1);
+         INSERT INTO line VALUES (1, 1, 0, NULL, 'שלום מוגן'), (2, 2, 0, NULL, 'שלום חופשי');
+         INSERT INTO book_protection VALUES (1, 1);",
+    )
+    .unwrap();
+    drop(db);
+    let index = tmp.path().join("index");
+    std::fs::create_dir_all(&index).unwrap();
+    configure_line_source(path.to_string_lossy().into_owned()).unwrap();
+    let mut writer = SearchEngine::new(index.to_str().unwrap());
+    for (id, title, text) in [(1, "מוגן", "שלום מוגן"), (2, "חופשי", "שלום חופשי")]
+    {
+        writer
+            .add_text_book(
+                title.into(),
+                format!("/ספר/id:{id}"),
+                format!("id:{id}"),
+                text.into(),
+                None,
+                TextStorage::LibraryDb,
+                None,
+                None,
+            )
+            .unwrap();
+    }
+    writer.commit().unwrap();
+    drop(writer);
+
+    let lib = Library::open(Paths {
+        db: path,
+        index: Some(index),
+        lexical_db: None,
+        dictionaries_dir: None,
+        snapshot: false,
+    })
+    .unwrap();
+    let (mut reader, mut writer) = client(lib).await;
     let response = request(
         &mut reader,
         &mut writer,
         2,
         "tools/call",
-        json!({"name": "get_text", "arguments": {
-            "url": "otzaria://open/book/1?index=100", "before": 40, "limit": 1
-        }}),
+        json!({"name": "full_text_search", "arguments": {"query": "שלום", "mode": "exact"}}),
     )
     .await;
-    let text = payload(&response);
-    let lines = text["lines"].as_array().unwrap();
-    assert_eq!(lines.len(), 40, "{text}");
-    assert_eq!(lines.first().unwrap()["line_index"], 61);
-    assert_eq!(lines.last().unwrap()["line_index"], 100);
-    assert_eq!(text["next_line_index"], 101);
-    assert_eq!(text["protection_level"], 1);
+    let body = payload(&response);
+    let hits = body["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 2, "{body}");
+    for hit in hits {
+        if hit["book_id"] == 1 {
+            assert_eq!(hit["snippet"], "", "{body}");
+            assert_eq!(hit["text_restricted"], true, "{body}");
+        } else {
+            assert_eq!(hit["snippet"], "«שלום» חופשי", "{body}");
+            assert!(hit.get("text_restricted").is_none(), "{body}");
+        }
+    }
 }
 
 #[tokio::test]

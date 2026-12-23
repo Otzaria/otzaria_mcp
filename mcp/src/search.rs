@@ -670,6 +670,9 @@ pub struct SearchHit {
     pub reference: String,
     /// Matched text with «…» around the matched term(s), HTML stripped.
     pub snippet: String,
+    /// The book is publisher-protected (`book_protection`): its text is withheld.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_restricted: bool,
     /// `ok`, `stale` (seforim.db changed since indexing; snippet = current line) or
     /// `unavailable` (the line could not be read back from seforim.db).
     pub text_status: &'static str,
@@ -891,6 +894,7 @@ impl SearchHit {
             title: r.title,
             reference: r.reference,
             snippet: clean_snippet(&r.text),
+            text_restricted: false,
             text_status: match r.text_status {
                 TextStatus::Ok => "ok",
                 TextStatus::Stale => "stale",
