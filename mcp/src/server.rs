@@ -16,7 +16,7 @@ use rmcp::{tool, tool_handler, tool_router, ErrorData, RoleServer, ServerHandler
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::db::{Db, Era};
+use crate::db::{Db, Era, ProtectedBookError};
 use crate::refs::{RefCandidate, ResolveOptions};
 use crate::reload::{Library, Snapshot};
 use crate::search::{self, Mode, SearchRequest, WordOptions};
@@ -535,11 +535,9 @@ fn invalid(e: impl std::fmt::Display) -> ErrorData {
 
 /// `get_text`'s read window: the `before` lines ahead of the starting line come on
 /// top of `limit`, at most 200 lines in all. Returns (start, limit).
-fn text_window(line_index: i64, before: i64, limit: i64, max_lines: i64) -> (i64, i64) {
-    // Leave at least one line for the requested address within a protected budget.
-    let before = before.min(max_lines - 1);
+fn text_window(line_index: i64, before: i64, limit: i64) -> (i64, i64) {
     let start = (line_index.max(0) - before).max(0);
-    (start, (limit + (line_index.max(0) - start)).min(max_lines))
+    (start, (limit + (line_index.max(0) - start)).min(200))
 }
 
 // ── tools ─────────────────────────────────────────────────────────────────────
@@ -661,8 +659,8 @@ impl OtzariaServer {
                        a page number. Pass `version` to read another edition listed in \
                        get_book_info.versions. remove_nikud (and remove_teamim, which follows it by \
                        default) returns the text as the app's reader shows it with \"הסר ניקוד\": use \
-                       it for vocalized texts. A publisher-protected book returns at most \
-                       40 lines per call (the app's copy limit) and reports protection_level.",
+                       it for vocalized texts. The text of a publisher-protected book is not \
+                       available: the call fails with reason \"book_protected\".",
         annotations(read_only_hint = true)
     )]
     pub async fn get_text(
@@ -709,8 +707,7 @@ impl OtzariaServer {
         let teamim = p.remove_teamim.unwrap_or(nikud);
         let version = p.version.filter(|v| !v.trim().is_empty());
         let (snap, result) = run_blocking(admitted, self.lib.clone(), move |_snap, db| {
-            let cap = db.text_line_limit(book_id)?.unwrap_or(200);
-            let (line_index, limit) = text_window(line_index, before, limit, cap);
+            let (line_index, limit) = text_window(line_index, before, limit);
             db.get_text(book_id, line_index, limit, strip_html, version.as_deref())
         })
         .await?;
@@ -733,7 +730,8 @@ impl OtzariaServer {
                        description, source, author(s), generation and era, publication dates and places, \
                        topics, dependence type and collective title, base texts it depends on, default \
                        commentators/targumim, connection flags, nikud/te'amim flags, acronyms/aliases, \
-                       alternate structures, version titles (versions), and edition metadata (version_details).",
+                       alternate structures, version titles (versions), edition metadata (version_details), and \
+                       protection when the publisher restricted the book's text.",
         annotations(read_only_hint = true)
     )]
     pub async fn get_book_info(
@@ -804,7 +802,9 @@ impl OtzariaServer {
             let search = Self::search_of(snap)?;
             req.facets = build_facets(db, filters, legacy)?;
             let facets = req.facets.clone();
-            Ok((search.search(&req)?, facets))
+            let mut resp = search.search(&req)?;
+            db.withhold_protected_hits(&mut resp.hits)?;
+            Ok((resp, facets))
         })
         .await?;
         let (resp, facets) = resp;
@@ -1265,7 +1265,8 @@ impl OtzariaServer {
         description = "Navigate the Otzaria category tree. With no category, returns the top-level \
                        categories. With a category_id or a title path (\"תנ\\\"ך/תורה\"), returns its description \
                        and path, its child categories (with recursive book counts) and the books directly \
-                       under it. Use has_children to drill down and book_id with get_text / get_book_info.",
+                       under it (leads_shelf books, listed first, come before the child \
+                       categories in the app). Use has_children to drill down and book_id with get_text / get_book_info.",
         annotations(read_only_hint = true)
     )]
     pub async fn browse_categories(
@@ -1330,7 +1331,9 @@ impl ServerHandler for OtzariaServer {
                  search_facet_counts to see where a phrase occurs); get_book_info has authors, era, \
                  publication data and descriptions; library_info reports versions and status. Every \
                  response includes schema_version (library db_version) and data_version (snapshot \
-                 fingerprint).",
+                 fingerprint). The text of publisher-protected books is withheld everywhere: get_text and \
+                 get_line_anchors refuse them, other results leave the text empty with \
+                 text_restricted=true.",
             )
     }
 }
@@ -1409,7 +1412,22 @@ where
         })
         .await
         .map_err(admission_error)?
-        .map_err(|e: anyhow::Error| ErrorData::internal_error(format!("{e:#}"), None))
+        .map_err(tool_error)
+}
+
+/// A protected book is a refusal the client can recognise, not a server failure.
+fn tool_error(e: anyhow::Error) -> ErrorData {
+    match e.downcast_ref::<ProtectedBookError>() {
+        Some(p) => ErrorData::invalid_request(
+            p.to_string(),
+            Some(json!({
+                "reason": "book_protected",
+                "book_id": p.book_id,
+                "protection_level": p.level,
+            })),
+        ),
+        None => ErrorData::internal_error(format!("{e:#}"), None),
+    }
 }
 
 fn admission_error(e: AdmissionError) -> ErrorData {
@@ -1457,15 +1475,13 @@ mod tests {
 
     #[test]
     fn get_text_window_keeps_before_on_top_of_limit_without_overflow() {
-        assert_eq!(text_window(10, 40, 50, 200), (0, 60));
-        assert_eq!(text_window(100, 40, 50, 200), (60, 90));
-        assert_eq!(text_window(100, 40, 200, 200), (60, 200));
-        assert_eq!(text_window(-5, 3, 10, 200), (0, 10));
+        assert_eq!(text_window(10, 40, 50), (0, 60));
+        assert_eq!(text_window(100, 40, 50), (60, 90));
+        assert_eq!(text_window(100, 40, 200), (60, 200));
+        assert_eq!(text_window(-5, 3, 10), (0, 10));
         // otzaria://open/book/1?index=9223372036854775807 reaches here unchanged
-        assert_eq!(text_window(i64::MAX, 0, 50, 200), (i64::MAX, 50));
-        assert_eq!(text_window(i64::MAX, 40, 200, 200), (i64::MAX - 40, 200));
-        assert_eq!(text_window(100, 40, 1, 40), (61, 40));
-        assert_eq!(text_window(100, 40, 200, 40), (61, 40));
+        assert_eq!(text_window(i64::MAX, 0, 50), (i64::MAX, 50));
+        assert_eq!(text_window(i64::MAX, 40, 200), (i64::MAX - 40, 200));
     }
 
     #[test]

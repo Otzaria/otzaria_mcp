@@ -287,6 +287,9 @@ pub struct RefCandidate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub toc_path: Option<String>,
     pub snippet: String,
+    /// The book is publisher-protected (`book_protection`): its text is withheld.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_restricted: bool,
     /// How the line was found: "exact" (canonical key / heRef equal to the query),
     /// "partial" (key with named parts omitted), "prefix" (first line under the
     /// reference, e.g. a daf or chapter), "dibur_in_ref" (the `ד"ה` line inside the
@@ -573,6 +576,7 @@ pub(crate) fn resolve_with_options(
                     .zip(hit.heading)
                     .map(|(t, heading)| t.heading_path(heading)),
                 snippet: String::new(),
+                text_restricted: false,
                 match_kind: hit.kind,
                 book_level,
             });
@@ -988,6 +992,7 @@ fn fallback_heref_like(conn: &Connection, query: &str, limit: i64) -> Result<Vec
             he_ref: r.get(3)?,
             toc_path: None,
             snippet: String::new(),
+            text_restricted: false,
             match_kind: "fallback",
             book_level: false,
         })
