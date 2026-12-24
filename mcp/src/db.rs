@@ -413,16 +413,18 @@ impl Caps {
 pub enum Era {
     TorahShebichtav = 0,
     Chazal = 1,
-    Rishonim = 2,
-    Acharonim = 3,
-    Modern = 4,
-    Other = 5,
+    Geonim = 2,
+    Rishonim = 3,
+    Acharonim = 4,
+    Modern = 5,
+    Other = 6,
 }
 
 impl Era {
-    pub const ALL: [Era; 6] = [
+    pub const ALL: [Era; 7] = [
         Era::TorahShebichtav,
         Era::Chazal,
+        Era::Geonim,
         Era::Rishonim,
         Era::Acharonim,
         Era::Modern,
@@ -433,6 +435,7 @@ impl Era {
         match self {
             Era::TorahShebichtav => "תורה שבכתב",
             Era::Chazal => "חז\"ל",
+            Era::Geonim => "גאונים",
             Era::Rishonim => "ראשונים",
             Era::Acharonim => "אחרונים",
             Era::Modern => "מחברי זמננו",
@@ -466,6 +469,7 @@ impl Era {
         let by_key = match lower.as_str() {
             "torah" | "torah_shebichtav" | "tanakh" => Some(Era::TorahShebichtav),
             "chazal" => Some(Era::Chazal),
+            "geonim" => Some(Era::Geonim),
             "rishonim" => Some(Era::Rishonim),
             "acharonim" => Some(Era::Acharonim),
             "modern" => Some(Era::Modern),
@@ -1107,7 +1111,7 @@ impl Db {
     // ── publisher protection ─────────────────────────────────────────────────
     /// SQL condition on a `line l` row: its book is not protected. Every shared text
     /// read applies it, so a caller that misses the check still returns no text.
-    fn unprotected_line(&self) -> &'static str {
+    pub(crate) fn unprotected_line(&self) -> &'static str {
         if self.caps.book_protection {
             "AND NOT EXISTS (SELECT 1 FROM book_protection bp \
               WHERE bp.bookId = l.bookId AND bp.level > 0)"

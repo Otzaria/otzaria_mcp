@@ -206,6 +206,9 @@ pub fn fingerprint(paths: &Paths) -> String {
         hash_file(&idx.join("meta.json"), false, &mut hasher);
         hash_file(&idx.join("otzaria_index_meta.json"), false, &mut hasher);
         hash_file(&idx.join("otzaria_book_order.json"), false, &mut hasher);
+        for file in crate::seforim::version_files(idx) {
+            hash_file(&file, false, &mut hasher);
+        }
     }
     format!("{:016x}", hasher.finish())
 }

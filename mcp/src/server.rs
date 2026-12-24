@@ -129,7 +129,7 @@ pub struct WordOptionsParams {
     /// Ignore geresh/gershayim typed in the words.
     #[serde(default)]
     pub ignore_quotes: bool,
-    /// Expand acronyms both ways (needs Acronyms.json, see library_info).
+    /// Expand acronyms both ways (needs search_acronyms.json, see library_info).
     #[serde(default)]
     pub acronyms: bool,
     /// Expand words with their Aramaic↔Hebrew translations (needs dictionary.json).
@@ -150,8 +150,8 @@ pub struct SearchFilterParams {
     /// include these books OR the selected categories (the app's scope-tree semantics).
     #[serde(default)]
     pub book_ids: Option<Vec<i64>>,
-    /// Restrict by era: "תורה שבכתב", "חז\"ל", "ראשונים", "אחרונים", "מחברי זמננו"
-    /// (or torah/chazal/rishonim/acharonim/modern).
+    /// Restrict by era: "תורה שבכתב", "חז\"ל", "גאונים", "ראשונים", "אחרונים",
+    /// "מחברי זמננו" (or torah/chazal/geonim/rishonim/acharonim/modern).
     #[serde(default)]
     pub eras: Option<Vec<String>>,
     /// Restrict by author name (as in get_book_info.authors).
@@ -211,7 +211,8 @@ pub struct FullTextSearchParams {
     #[serde(default)]
     pub match_taamim: Option<bool>,
     /// "none" (default), "same_section" (one result per heading) or "identical_text"
-    /// (merge identical lines across books).
+    /// (merge identical lines across books; an error with the app's newer index, which no
+    /// longer has the data for it).
     #[serde(default)]
     pub grouping: Option<String>,
     /// Legacy single facet path (same as one entry of filters.facets).
@@ -475,7 +476,7 @@ fn word_options(p: Option<WordOptionsParams>) -> WordOptions {
 }
 
 /// A dimension facet value: '/' would read as hierarchy (the app's sanitisation).
-fn facet_segment(s: &str) -> String {
+pub(crate) fn facet_segment(s: &str) -> String {
     s.replace('/', "\u{05BE}").trim().to_string()
 }
 
@@ -570,7 +571,7 @@ impl OtzariaServer {
         let (snap, (stats, index, db_schema_version)) = run_blocking(admitted, self.lib.clone(), move |snap, db| {
             let stats = db.library_stats()?;
             let index = match &snap.search {
-                Some(s) => json!({ "available": true, "info": s.info, "line_source": search::line_source_state() }),
+                Some(s) => json!({ "available": true, "info": s.info, "line_source": s.line_source_state() }),
                 None => json!({ "available": false, "reason": snap.search_error }),
             };
             Ok((stats, index, db.db_schema_version()))
@@ -1171,8 +1172,8 @@ impl OtzariaServer {
         name = "list_commentators",
         description = "Which commentators (text-dependent works) are linked to a book — or to a line / \
                        line range — with link counts per connection type, grouped and ordered by era \
-                       (תורה שבכתב, חז\"ל, ראשונים, אחרונים, מחברי זמננו, others) like the app's commentators \
-                       panel; default commentators/targumim first within each era.",
+                       (תורה שבכתב, חז\"ל, גאונים, ראשונים, אחרונים, מחברי זמננו, others) like the app's \
+                       commentators panel; default commentators/targumim first within each era.",
         annotations(read_only_hint = true)
     )]
     pub async fn list_commentators(

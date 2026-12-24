@@ -1,7 +1,8 @@
-//! Full-text search through the canonical `otzaria-search-core` Rust adapter.
-//! Flutter and MCP compile the same source; only their host wrappers differ.
+//! Full-text search in the app's index, through the engine that wrote it: the previous
+//! one (the `otzaria-search-core` Rust adapter), or [`crate::seforim`] when the index
+//! folder has a `library/` index. Requests and results are the same for both.
 //!
-//! Index contract (schema 10/11, verified against the app's indexer):
+//! The previous engine's index contract (schemas 10–12, verified against the app's indexer):
 //!   * `file_path` = `id:<bookId>` for official text books (`uid:` = user book, `ext:` /
 //!     `attached:` = external or attached catalogues); for PDFs a file path and `is_pdf`.
 //!   * `segment` = the 0-based position of the line among the book's rows ordered by
@@ -31,11 +32,16 @@ use search_engine::api::search_engine::{
 };
 
 pub struct Search {
+    engine: Engine,
+    pub info: IndexInfo,
+}
+
+enum Engine {
     // Preserve the adapter's serialization policy while sharing the engine's
     // caches and process-wide line source. Admission limits workers before this
     // mutex; removing it would require separate safety and contention analysis.
-    engine: Mutex<SearchEngine>,
-    pub info: IndexInfo,
+    Previous(Box<Mutex<SearchEngine>>),
+    Seforim(Box<crate::seforim::Index>),
 }
 
 /// What was opened, for `library_info`.
@@ -79,7 +85,7 @@ impl Mode {
     }
 }
 
-fn parse_order(s: &str) -> Result<ResultsOrder> {
+pub(crate) fn parse_order(s: &str) -> Result<ResultsOrder> {
     match s {
         "catalogue" => Ok(ResultsOrder::Catalogue),
         "relevance" => Ok(ResultsOrder::Relevance),
@@ -88,7 +94,7 @@ fn parse_order(s: &str) -> Result<ResultsOrder> {
     }
 }
 
-fn parse_scope(s: &str) -> Result<SearchScope> {
+pub(crate) fn parse_scope(s: &str) -> Result<SearchScope> {
     match s {
         "word_distance" => Ok(SearchScope::WordDistance),
         "same_paragraph" => Ok(SearchScope::SameParagraph),
@@ -99,7 +105,7 @@ fn parse_scope(s: &str) -> Result<SearchScope> {
     }
 }
 
-fn parse_grouping(s: &str) -> Result<Option<ResultGrouping>> {
+pub(crate) fn parse_grouping(s: &str) -> Result<Option<ResultGrouping>> {
     match s {
         "none" | "" => Ok(None),
         "same_section" => Ok(Some(ResultGrouping::SameSection)),
@@ -111,7 +117,7 @@ fn parse_grouping(s: &str) -> Result<Option<ResultGrouping>> {
 }
 
 /// `all` | `any` | `most` | `at_least:N`.
-fn parse_word_match(s: &str) -> Result<(Option<WordMatchMode>, Option<u32>)> {
+pub(crate) fn parse_word_match(s: &str) -> Result<(Option<WordMatchMode>, Option<u32>)> {
     match s {
         "all" | "" => Ok((None, None)),
         "any" => Ok((Some(WordMatchMode::AnyWord), None)),
@@ -233,7 +239,7 @@ impl SearchRequest {
     }
 
     /// The advanced path is needed for anything only it supports.
-    fn effective_mode(&self) -> Mode {
+    pub(crate) fn effective_mode(&self) -> Mode {
         if self.mode == Mode::Exact
             && (self.options.any()
                 || self
@@ -272,7 +278,7 @@ impl Advanced {
     }
 }
 
-fn fuzzy_distance(req: &SearchRequest) -> u8 {
+pub(crate) fn fuzzy_distance(req: &SearchRequest) -> u8 {
     req.distance.unwrap_or(2).min(2) as u8
 }
 
@@ -296,15 +302,32 @@ struct LineUse<'a> {
     path: &'a Path,
 }
 
-fn line_use(path: &Path) -> Result<LineUse<'_>> {
-    let guard = LINE_ACTIVITY.read().unwrap_or_else(|p| p.into_inner());
+/// The acronyms the app's search uses, when it keeps them apart from its dictionary tool's.
+pub(crate) fn acronyms_file(dictionaries: Option<&Path>) -> &'static str {
+    let search = "search_acronyms.json";
+    match dictionaries {
+        Some(dir) if dir.join(search).is_file() => search,
+        _ => "Acronyms.json",
+    }
+}
+
+/// Fail while the app applies an update to the database at `path`.
+pub(crate) fn ensure_not_updating(path: &Path) -> Result<()> {
     if crate::idle::update_marker(path).exists() {
-        drop(guard);
-        release_idle_line_source(Duration::MAX, &crate::idle::release_now);
         bail!(
             "the application is updating {}; retry after it finishes",
             path.display()
         );
+    }
+    Ok(())
+}
+
+fn line_use(path: &Path) -> Result<LineUse<'_>> {
+    let guard = LINE_ACTIVITY.read().unwrap_or_else(|p| p.into_inner());
+    if let Err(updating) = ensure_not_updating(path) {
+        drop(guard);
+        release_idle_line_source(Duration::MAX, &crate::idle::release_now);
+        return Err(updating);
     }
     Ok(LineUse {
         guard: Some(guard),
@@ -359,16 +382,25 @@ pub fn release_idle_line_source(idle: Duration, force: &dyn Fn(&Path) -> bool) -
 }
 
 impl Search {
-    /// Open the Tantivy index read-only. Fails cleanly on an incompatible index instead of
+    /// Open the app's index read-only. Fails cleanly on an incompatible index instead of
     /// letting the engine panic. Points the engine's library line source at `db_path`, and
     /// loads the optional lexicons: `lexical.db` (fuzzy morphology) and the advanced-mode
-    /// dictionaries `dictionary.json` (Aramaic translation) / `Acronyms.json`.
+    /// dictionaries `dictionary.json` (Aramaic translation) and [`acronyms_file`].
     pub fn open(
         index_dir: &Path,
         lexical_db: Option<&Path>,
         db_path: &Path,
         dictionaries_dir: Option<&Path>,
     ) -> Result<Search> {
+        if crate::seforim::is_index(index_dir) {
+            let (index, info) =
+                crate::seforim::Index::open(index_dir, lexical_db, db_path, dictionaries_dir)?;
+            return Ok(Search {
+                engine: Engine::Seforim(Box::new(index)),
+                info,
+            });
+        }
+
         let index_str = index_dir
             .to_str()
             .context("index path is not valid UTF-8")?
@@ -413,8 +445,8 @@ impl Search {
         };
         let translation =
             dict("dictionary.json").is_some_and(|p| engine.set_translation_dictionary_path(p));
-        let acronyms =
-            dict("Acronyms.json").is_some_and(|p| engine.set_acronyms_dictionary_path(p));
+        let acronyms = dict(acronyms_file(dictionaries_dir))
+            .is_some_and(|p| engine.set_acronyms_dictionary_path(p));
 
         let info = IndexInfo {
             path: index_str,
@@ -429,7 +461,7 @@ impl Search {
             line_source: db_str,
         };
         Ok(Search {
-            engine: Mutex::new(engine),
+            engine: Engine::Previous(Box::new(Mutex::new(engine))),
             info,
         })
     }
@@ -438,17 +470,36 @@ impl Search {
         self.info.documents
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, SearchEngine> {
-        self.engine.lock().unwrap_or_else(|p| p.into_inner())
+    pub fn search(&self, req: &SearchRequest) -> Result<SearchResponse> {
+        let page = match &self.engine {
+            Engine::Previous(engine) => self.search_previous(engine, req)?,
+            Engine::Seforim(index) => index.search(req)?,
+        };
+        let hits: Vec<SearchHit> = page
+            .results
+            .into_iter()
+            .map(SearchHit::from_result)
+            .collect();
+        Ok(SearchResponse {
+            total: page.total_count,
+            group_count: page.group_count,
+            truncated: page.truncated,
+            mode: req.effective_mode().as_str(),
+            returned: hits.len(),
+            hits,
+        })
     }
 
-    pub fn search(&self, req: &SearchRequest) -> Result<SearchResponse> {
+    fn search_previous(
+        &self,
+        engine: &Mutex<SearchEngine>,
+        req: &SearchRequest,
+    ) -> Result<SearchPageResult> {
         let order = parse_order(&req.order)?;
         let grouping = parse_grouping(&req.grouping)?;
-        let mode = req.effective_mode();
         let _lines = line_use(Path::new(&self.info.line_source))?;
-        let engine = self.lock();
-        let page: SearchPageResult = match mode {
+        let engine = lock(engine);
+        match req.effective_mode() {
             Mode::Exact => engine.search_and_count_exact(
                 req.query.clone(),
                 req.facets.clone(),
@@ -459,6 +510,8 @@ impl Search {
                 req.match_taamim,
                 grouping,
                 None, // cancel_request_id: one request at a time, none cancelled
+                None, // bold_only
+                None, // line_ranges
             ),
             Mode::Fuzzy => engine.search_and_count_fuzzy(
                 req.query.clone(),
@@ -470,6 +523,8 @@ impl Search {
                 req.match_nikud,
                 req.match_taamim,
                 grouping,
+                None,
+                None,
                 None,
             ),
             Mode::Advanced => {
@@ -498,31 +553,23 @@ impl Search {
                     a.word_match.1,
                     None,
                     None,
+                    None,
+                    None,
                 )
             }
         }
-        .map_err(|e| anyhow::anyhow!("tantivy search failed: {e:#}"))?;
-
-        let hits: Vec<SearchHit> = page
-            .results
-            .into_iter()
-            .map(SearchHit::from_result)
-            .collect();
-        Ok(SearchResponse {
-            total: page.total_count,
-            group_count: page.group_count,
-            truncated: page.truncated,
-            mode: mode.as_str(),
-            returned: hits.len(),
-            hits,
-        })
+        .map_err(|e| anyhow::anyhow!("tantivy search failed: {e:#}"))
     }
 
     /// Hit counts per child facet under `facet_prefix` (`/` = top-level categories,
     /// `/era`, `/author`, or any category path).
     pub fn facet_counts(&self, req: &SearchRequest, facet_prefix: &str) -> Result<Vec<FacetCount>> {
+        let engine = match &self.engine {
+            Engine::Previous(engine) => engine,
+            Engine::Seforim(index) => return index.facet_counts(req, facet_prefix),
+        };
         let _lines = line_use(Path::new(&self.info.line_source))?;
-        let engine = self.lock();
+        let engine = lock(engine);
         let prefix = facet_prefix.to_string();
         match req.effective_mode() {
             Mode::Exact => engine.get_facet_counts_exact(
@@ -531,6 +578,8 @@ impl Search {
                 prefix,
                 req.match_nikud,
                 req.match_taamim,
+                None,
+                None,
             ),
             Mode::Fuzzy => engine.get_facet_counts_fuzzy(
                 req.query.clone(),
@@ -539,6 +588,8 @@ impl Search {
                 fuzzy_distance(req),
                 req.match_nikud,
                 req.match_taamim,
+                None,
+                None,
             ),
             Mode::Advanced => {
                 let a = Advanced::from(req)?;
@@ -562,6 +613,8 @@ impl Search {
                     a.word_match.0,
                     a.word_match.1,
                     None,
+                    None,
+                    None,
                 )
             }
         }
@@ -570,14 +623,20 @@ impl Search {
 
     /// Hit counts per indexed book (`file_path` → count).
     pub fn count_by_book(&self, req: &SearchRequest) -> Result<HashMap<String, u32>> {
+        let engine = match &self.engine {
+            Engine::Previous(engine) => engine,
+            Engine::Seforim(index) => return index.count_by_book(req),
+        };
         let _lines = line_use(Path::new(&self.info.line_source))?;
-        let engine = self.lock();
+        let engine = lock(engine);
         match req.effective_mode() {
             Mode::Exact => engine.count_by_book_exact(
                 req.query.clone(),
                 req.facets.clone(),
                 req.match_nikud,
                 req.match_taamim,
+                None,
+                None,
                 None,
             ),
             Mode::Fuzzy => engine.count_by_book_fuzzy(
@@ -586,6 +645,8 @@ impl Search {
                 fuzzy_distance(req),
                 req.match_nikud,
                 req.match_taamim,
+                None,
+                None,
                 None,
             ),
             Mode::Advanced => {
@@ -610,22 +671,38 @@ impl Search {
                     a.word_match.1,
                     None,
                     None,
+                    None,
+                    None,
                 )
             }
         }
         .map_err(|e| anyhow::anyhow!("tantivy count failed: {e:#}"))
     }
+
+    /// State of the connection result lines are read through (for `library_info`).
+    pub fn line_source_state(&self) -> serde_json::Value {
+        let s = match &self.engine {
+            Engine::Previous(_) => line_source_status(),
+            Engine::Seforim(index) => {
+                return serde_json::json!({
+                    "configured": true,
+                    "open": index.line_source_open(),
+                    "suspended": false,
+                    "library_fallbacks": 0,
+                })
+            }
+        };
+        serde_json::json!({
+            "configured": s.configured,
+            "open": s.open,
+            "suspended": s.suspend_depth > 0,
+            "library_fallbacks": s.library_fallbacks,
+        })
+    }
 }
 
-/// State of the engine's process-wide line source (for `library_info`).
-pub fn line_source_state() -> serde_json::Value {
-    let s = line_source_status();
-    serde_json::json!({
-        "configured": s.configured,
-        "open": s.open,
-        "suspended": s.suspend_depth > 0,
-        "library_fallbacks": s.library_fallbacks,
-    })
+fn lock(engine: &Mutex<SearchEngine>) -> std::sync::MutexGuard<'_, SearchEngine> {
+    engine.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 #[derive(Debug, Serialize)]
