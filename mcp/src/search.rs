@@ -929,6 +929,9 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// The segment of a hit whose line is no longer where the index says.
+pub(crate) const UNKNOWN_SEGMENT: u64 = u64::MAX;
+
 /// Where a hit lives, from its index key.
 #[derive(Default)]
 struct Located {
@@ -951,7 +954,7 @@ fn classify(file_path: &str, is_pdf: bool, segment: u64) -> Located {
         };
     }
     // A text book's line index is its segment (the app opens a hit at `index: segment`).
-    let line = segment as i64;
+    let line = (segment != UNKNOWN_SEGMENT).then_some(segment as i64);
     let Some(key) = BookKey::parse(file_path) else {
         return Located {
             source: Some(SearchHitSource::External),
@@ -966,11 +969,11 @@ fn classify(file_path: &str, is_pdf: bool, segment: u64) -> Located {
     Located {
         source: Some(source),
         book_id,
-        line_index: Some(line),
+        line_index: line,
         book_uid: Some(key.key()),
         page: None,
         library,
-        link: Some(key.link(line)),
+        link: line.map(|line| key.link(line)),
     }
 }
 

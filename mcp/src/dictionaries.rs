@@ -1,4 +1,4 @@
-//! The word lists of the app's advanced search: its files on disk, else copies built in.
+//! The word lists of the app's advanced search: files on disk, else copies built in.
 //! To refresh a copy: `git show origin/dev:assets/NAME | zstd -19 -o NAME.zst` in the app's
 //! repository, into `mcp/assets`.
 

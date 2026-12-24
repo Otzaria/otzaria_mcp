@@ -222,6 +222,7 @@ fn reopen_after_atomic_database_replacement_reads_new_text() {
         index: Some(index_dir),
         lexical_db: None,
         dictionaries_dir: None,
+        dictionaries_named: false,
         snapshot: false,
     })
     .unwrap();

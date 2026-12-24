@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use anyhow::Result;
 use regex::Regex;
+use rusqlite::Connection;
 
 use crate::db::Db;
 
@@ -13,40 +14,51 @@ use crate::db::Db;
 const BATCH: usize = 400;
 
 pub(super) struct Line {
-    pub(super) book_id: i64,
+    book_id: i64,
     pub(super) index: i64,
-    pub(super) reference: String,
+    /// The headings above the line. `None`: it is under none.
+    pub(super) reference: Option<String>,
     /// The line as the index read it. `None`: the text may not be shown, or is missing.
     pub(super) text: Option<String>,
     pub(super) restricted: bool,
 }
 
-/// The lines `ids`, with their text when `with_text` is set.
-pub(super) fn read(db: &Db, ids: &[u64], with_text: bool) -> Result<HashMap<u64, Line>> {
-    let mut lines = HashMap::with_capacity(ids.len());
-    if ids.is_empty() {
+/// The lines `wanted`, each given with its book in the index, and their text when
+/// `with_text` is set. A line the database now has in another book is left out: it is
+/// not the line that was indexed.
+pub(super) fn read(db: &Db, wanted: &[(u64, u64)], with_text: bool) -> Result<HashMap<u64, Line>> {
+    let mut lines = HashMap::with_capacity(wanted.len());
+    if wanted.is_empty() {
         return Ok(lines);
     }
+    let indexed: HashMap<i64, i64> = wanted.iter().map(|w| (w.0 as i64, w.1 as i64)).collect();
     let mut inner = db.lock()?;
-    for chunk in ids.chunks(BATCH) {
-        let chunk: Vec<i64> = chunk.iter().map(|id| *id as i64).collect();
+    for chunk in wanted.chunks(BATCH) {
         let sql = format!(
-            "SELECT l.id, l.bookId, l.lineIndex, l.heRef FROM line l WHERE l.id IN ({})",
+            "SELECT id, bookId, lineIndex FROM line WHERE id IN ({})",
             vec!["?"; chunk.len()].join(",")
         );
         let mut stmt = inner.conn.prepare(&sql)?;
-        let mut rows = stmt.query(rusqlite::params_from_iter(&chunk))?;
+        let ids = chunk.iter().map(|w| w.0 as i64);
+        let mut rows = stmt.query(rusqlite::params_from_iter(ids))?;
         while let Some(row) = rows.next()? {
-            lines.insert(
-                row.get::<_, i64>(0)? as u64,
-                Line {
-                    book_id: row.get(1)?,
-                    index: row.get(2)?,
-                    reference: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                    text: None,
-                    restricted: false,
-                },
-            );
+            let (id, book_id): (i64, i64) = (row.get(0)?, row.get(1)?);
+            if indexed.get(&id) != Some(&book_id) {
+                continue;
+            }
+            let line = Line {
+                book_id,
+                index: row.get(2)?,
+                reference: None,
+                text: None,
+                restricted: false,
+            };
+            lines.insert(id as u64, line);
+        }
+    }
+    for (id, path) in heading_paths(&inner.conn, lines.keys().copied())? {
+        if let Some(line) = lines.get_mut(&id) {
+            line.reference = Some(path);
         }
     }
     if with_text {
@@ -54,7 +66,7 @@ pub(super) fn read(db: &Db, ids: &[u64], with_text: bool) -> Result<HashMap<u64,
         for line in lines.values_mut() {
             line.restricted = protected.contains(&line.book_id);
         }
-        let ids: Vec<i64> = ids.iter().map(|id| *id as i64).collect();
+        let ids: Vec<i64> = lines.keys().map(|id| *id as i64).collect();
         for (id, html) in db.texts_by_line_id(&mut inner, &ids)? {
             if let Some(line) = lines.get_mut(&(id as u64)) {
                 line.text = Some(note_layout(html));
@@ -62,6 +74,53 @@ pub(super) fn read(db: &Db, ids: &[u64], with_text: bool) -> Result<HashMap<u64,
         }
     }
     Ok(lines)
+}
+
+/// The path of headings each line is under, outermost first: the reference the previous
+/// index kept. Lines under no heading are absent.
+fn heading_paths(
+    conn: &Connection,
+    ids: impl Iterator<Item = u64>,
+) -> Result<HashMap<u64, String>> {
+    let under = toc_entries(conn, ids)?;
+    let mut entries: HashMap<i64, (Option<i64>, String)> = HashMap::new();
+    let mut next: Vec<i64> = under.values().copied().collect();
+    while !next.is_empty() {
+        next.sort_unstable();
+        next.dedup();
+        let mut parents = Vec::new();
+        for chunk in next.chunks(BATCH) {
+            // CROSS JOIN: with statistics in the file the planner would scan `tocText`.
+            let sql = format!(
+                "SELECT e.id, e.parentId, t.text FROM tocEntry e CROSS JOIN tocText t \
+                   ON t.id = e.textId WHERE e.id IN ({})",
+                vec!["?"; chunk.len()].join(",")
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(chunk))?;
+            while let Some(row) = rows.next()? {
+                let parent: Option<i64> = row.get(1)?;
+                parents.extend(parent);
+                let text: String = row.get(2)?;
+                entries.insert(row.get(0)?, (parent, super::heading_text(&text)));
+            }
+        }
+        parents.retain(|id| !entries.contains_key(id));
+        next = parents;
+    }
+    let path = |entry: i64| {
+        let mut texts = Vec::new();
+        let mut at = Some(entry);
+        while let Some((parent, text)) = at.and_then(|id| entries.get(&id)) {
+            texts.push(text.as_str());
+            // A cycle in the table must not hang the search.
+            at = parent.filter(|_| texts.len() < 64);
+        }
+        texts.reverse();
+        texts.join(", ")
+    };
+    let paths = under.into_iter().map(|(id, entry)| (id, path(entry)));
+    Ok(paths.filter(|(_, path)| !path.is_empty()).collect())
 }
 
 /// The lines around a hit whose own line is short: up to two before and two after it, as
@@ -93,8 +152,11 @@ pub(super) fn context(db: &Db, line_id: u64) -> Result<(String, String)> {
 
 /// The table-of-contents entry each line is under; lines without one are absent.
 pub(super) fn sections(db: &Db, ids: impl Iterator<Item = u64>) -> Result<HashMap<u64, i64>> {
-    let inner = db.lock()?;
-    let has = |sql: &str| inner.conn.prepare(sql).is_ok();
+    toc_entries(&db.lock()?.conn, ids)
+}
+
+fn toc_entries(conn: &Connection, ids: impl Iterator<Item = u64>) -> Result<HashMap<u64, i64>> {
+    let has = |sql: &str| conn.prepare(sql).is_ok();
     let sql = if has("SELECT lineId, tocEntryId FROM line_toc") {
         "SELECT tocEntryId FROM line_toc WHERE lineId = ?1"
     } else if has("SELECT tocEntryId FROM line") {
@@ -102,8 +164,8 @@ pub(super) fn sections(db: &Db, ids: impl Iterator<Item = u64>) -> Result<HashMa
     } else {
         return Ok(HashMap::new());
     };
-    let snapshot = inner.conn.unchecked_transaction()?;
-    let mut stmt = inner.conn.prepare(sql)?;
+    let snapshot = conn.unchecked_transaction()?;
+    let mut stmt = conn.prepare(sql)?;
     let mut out = HashMap::new();
     for id in ids {
         let mut rows = stmt.query([id as i64])?;
@@ -120,7 +182,7 @@ pub(super) fn sections(db: &Db, ids: impl Iterator<Item = u64>) -> Result<HashMa
 
 /// The line with the contents of its footnote markers and bodies cut out, then one part
 /// per run of adjacent ones: how the app's index builder lays a line out.
-fn note_layout(html: String) -> String {
+pub(super) fn note_layout(html: String) -> String {
     static MARKUP: LazyLock<Regex> =
         LazyLock::new(|| Regex::new("<[^>]*>|&[^;]+;").expect("a valid pattern"));
     let ranges = note_ranges(&html);

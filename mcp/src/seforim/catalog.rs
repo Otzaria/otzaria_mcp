@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
-use crate::db::{Db, Era};
+use crate::db::{Db, Era, FileVersion};
 
 /// Facet roots that are filters of their own, beside the category tree.
 const DIMENSIONS: &[&str] = &["author", "era", "base"];
@@ -100,7 +100,7 @@ impl Catalog {
         }
         let name = key.rsplit('/').next().unwrap_or(key);
         match name.rsplit_once('.') {
-            Some((stem, _)) if !stem.is_empty() && !key.contains(':') => stem.to_string(),
+            Some((stem, _)) if !stem.is_empty() && is_path(key) => stem.to_string(),
             _ => name.to_string(),
         }
     }
@@ -286,18 +286,42 @@ fn personal_titles(index_dir: &Path, db_path: &Path) -> HashMap<i64, String> {
             ]
         })
         .find(|path| path.is_file());
-    let read = |path: &Path| -> rusqlite::Result<HashMap<i64, String>> {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    path.and_then(|path| {
+        read_titles(&path)
+            .map_err(|e| eprintln!("otzaria-mcp: cannot read {}: {e:#}", path.display()))
+            .ok()
+    })
+    .unwrap_or_default()
+}
+
+fn read_titles(path: &Path) -> Result<HashMap<i64, String>> {
+    let read = |path: &Path, flags: OpenFlags| -> rusqlite::Result<HashMap<i64, String>> {
+        let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let mut stmt = conn.prepare("SELECT id, title FROM book")?;
         let titles = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         titles.collect()
     };
-    path.and_then(|path| {
-        read(&path)
-            .map_err(|e| eprintln!("otzaria-mcp: cannot read {}: {e}", path.display()))
-            .ok()
-    })
-    .unwrap_or_default()
+    // The file's version, when no log holds changes to it.
+    let settled = || {
+        let log = |suffix| std::fs::metadata(crate::idle::sidecar(path, suffix));
+        let pending = |suffix| log(suffix).is_ok_and(|log| log.len() > 0);
+        let whole = !pending("-wal") && !pending("-journal");
+        whole.then(|| FileVersion::read(path).ok()).flatten()
+    };
+    // An ordinary read of a WAL database leaves `-shm` and `-wal` beside it; an immutable
+    // one does not, and holds when nothing was written meanwhile.
+    if let (Some(before), Some(name)) = (settled(), path.to_str()) {
+        let name = name
+            .replace('%', "%25")
+            .replace('?', "%3f")
+            .replace('#', "%23");
+        let uri = format!("file:{name}?immutable=1");
+        let titles = read(Path::new(&uri), OpenFlags::SQLITE_OPEN_URI);
+        if settled() == Some(before) {
+            return Ok(titles?);
+        }
+    }
+    Ok(read(path, OpenFlags::empty())?)
 }
 
 // ── the user index ───────────────────────────────────────────────────────────
@@ -327,6 +351,26 @@ impl UserDoc {
     pub(super) fn is_pdf(&self) -> bool {
         self.key.to_lowercase().ends_with(".pdf")
     }
+
+    pub(super) fn lines(&self) -> u64 {
+        self.lines
+    }
+
+    /// The document's key as search results give it: the index keeps a path without the
+    /// `/` it starts with.
+    pub(super) fn file_path(&self) -> String {
+        let root = if cfg!(not(windows)) && is_path(&self.key) {
+            "/"
+        } else {
+            ""
+        };
+        format!("{root}{}", self.key)
+    }
+}
+
+/// Whether a document's key is a path (on Windows, `C:/…`).
+fn is_path(key: &str) -> bool {
+    !["uid:", "db:", "ext:"].iter().any(|s| key.starts_with(s))
 }
 
 /// A line of a user document.

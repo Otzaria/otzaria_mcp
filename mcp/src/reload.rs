@@ -163,13 +163,18 @@ impl Library {
     }
 }
 
-fn open_search(paths: &Paths) -> Result<Option<Arc<Search>>, String> {
+pub(crate) fn open_search(paths: &Paths) -> Result<Option<Arc<Search>>, String> {
     match &paths.index {
         Some(index_dir) => match Search::open(
             index_dir,
             paths.lexical_db.as_deref(),
             &paths.db,
-            paths.dictionaries_dir.as_deref(),
+            // The app that writes the new index reads only the lists it is built with:
+            // files it finds on disk are what an older version left.
+            paths
+                .dictionaries_dir
+                .as_deref()
+                .filter(|_| paths.dictionaries_named || !crate::seforim::is_index(index_dir)),
         ) {
             Ok(s) => {
                 eprintln!(

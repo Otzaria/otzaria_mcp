@@ -57,8 +57,12 @@ const LIBRARY: &str = "
         (51, 'סוד'),
         (60, 'ענין שבת הנעלם'),
         (61, 'המשך הענין');
+    INSERT INTO tocText VALUES (8, 'הלכות  שבת'), (9, 'פרק ראשון'), (10, 'פרק שני'), (11, 'שער א');
+    INSERT INTO tocEntry (id, bookId, parentId, textId, level, lineId, isLastChild, hasChildren) VALUES
+        (8, 4, NULL, 8, 0, NULL, 0, 1), (9, 4, 8, 9, 1, 40, 0, 0), (10, 4, 8, 10, 1, 44, 1, 0),
+        (11, 6, NULL, 11, 0, 60, 1, 0);
     CREATE TABLE line_toc (lineId INTEGER PRIMARY KEY, tocEntryId INTEGER NOT NULL);
-    INSERT INTO line_toc VALUES (40, 9), (41, 9), (42, 9), (43, 9), (44, 10), (45, 10);
+    INSERT INTO line_toc VALUES (40, 9), (41, 9), (42, 9), (43, 9), (44, 10), (45, 10), (60, 11), (61, 11);
     CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY NOT NULL, level INTEGER NOT NULL);
     INSERT INTO book_protection VALUES (6, 1);";
 
@@ -119,7 +123,7 @@ impl Library {
         let (mut book, mut section, mut position) = (0, 0, 0);
         while let Some(row) = rows.next().unwrap() {
             let (line_id, book_id): (u64, u64) = (row.get(0).unwrap(), row.get(1).unwrap());
-            let text: String = row.get(2).unwrap();
+            let text = super::lines::note_layout(row.get(2).unwrap());
             let heading = text.starts_with("<h");
             if book_id != book || heading {
                 section = line_id;
@@ -166,7 +170,7 @@ impl Library {
                         book_id: USER_BASE + no as u64,
                         text: line.to_string(),
                         scope_key: Some(first + locator),
-                        no_cross: false,
+                        no_cross: line.starts_with("<h"),
                         extra,
                     })
                     .unwrap();
@@ -243,7 +247,7 @@ fn a_hit_has_its_place_reference_and_marked_text() {
     let hit = &out.hits[0];
     assert_eq!(
         (hit.title.as_str(), hit.reference.as_str(), hit.text_status),
-        ("הלכות שבת", "שבת א, א", "ok")
+        ("הלכות שבת", "הלכות שבת, פרק ראשון", "ok")
     );
     assert_eq!(hit.file_path, "id:4");
     assert_eq!(hit.link.as_deref(), Some("otzaria://open/book/4?index=1"));
@@ -409,6 +413,203 @@ fn a_protected_book_is_found_without_its_text() {
     let hit = &out.hits[0];
     assert!(hit.text_restricted);
     assert_eq!((hit.text_status, hit.title.as_str()), ("ok", "ספר מוגן"));
+    assert_eq!(hit.reference, "שער א", "where it is may be told");
+}
+
+#[test]
+fn a_reference_is_the_path_of_headings_above_the_line() {
+    let library = Library::new();
+    let search = library.open();
+    let reference = |word: &str| {
+        let out = search.search(&request(word, |_| {})).unwrap();
+        out.hits[0].reference.clone()
+    };
+    assert_eq!(reference("סכנת"), "הלכות שבת, פרק שני");
+    // a heading's own line, which has no `heRef` in the library
+    assert_eq!(reference("שני"), "הלכות שבת, פרק שני");
+    // a book without headings
+    assert_eq!(reference("סוד"), "ביאור");
+}
+
+/// `seforim.db` was replaced and the app has not updated the index yet.
+#[test]
+fn a_line_that_is_now_in_another_book_is_not_shown() {
+    let library = Library::new();
+    let search = |sql: &str, word: &str| {
+        let library = Library::new();
+        let conn = Connection::open(library.db()).unwrap();
+        conn.execute_batch(sql).unwrap();
+        drop(conn);
+        let mut out = library.open().search(&request(word, |_| {})).unwrap();
+        let db = crate::db::Db::open_file(&library.db(), false).unwrap();
+        db.withhold_protected_hits(&mut out.hits).unwrap();
+        out
+    };
+    assert_eq!(found(&library.open(), "סוד", |_| {}), [(5, 1)]);
+    // with the very word that was sought, so that only the book tells
+    for (moved_to, line) in [(4, 6), (6, 2)] {
+        let out = search(
+            &format!("UPDATE line SET bookId = {moved_to}, lineIndex = {line} WHERE id = 51"),
+            "סוד",
+        );
+        let hit = &out.hits[0];
+        assert_eq!((hit.book_id, hit.title.as_str()), (Some(5), "ביאור"));
+        assert_eq!((hit.text_status, hit.snippet.as_str()), ("unavailable", ""));
+        assert_eq!((hit.line_index, hit.reference.as_str()), (None, ""));
+        assert_eq!((&hit.link, hit.text_restricted), (&None, false));
+    }
+    // a protected book's line, now numbered in an open one
+    let out = search(
+        "UPDATE line SET bookId = 5, lineIndex = 2 WHERE id = 60",
+        "הנעלם",
+    );
+    let hit = &out.hits[0];
+    assert_eq!((hit.book_id, hit.snippet.as_str()), (Some(6), ""));
+    assert!(hit.text_restricted);
+    // a phrase over the end of a line, whose next line is now a protected book's
+    let out = search(
+        "UPDATE line SET bookId = 6, lineIndex = 2 WHERE id = 42",
+        "בו מלאכה",
+    );
+    let hit = &out.hits[0];
+    assert_eq!((hit.book_id, hit.text_status), (Some(4), "stale"));
+    assert!(!hit.snippet.contains("ביטל"), "{}", hit.snippet);
+    // beside another hit, and grouped by heading
+    let out = search(
+        "UPDATE line SET bookId = 4, lineIndex = 6 WHERE id = 50",
+        "בשבת",
+    );
+    let books: Vec<_> = out
+        .hits
+        .iter()
+        .map(|hit| (hit.book_id, hit.line_index))
+        .collect();
+    assert_eq!(books, [(Some(4), Some(1)), (Some(5), None)]);
+}
+
+#[test]
+fn an_index_of_another_seforim_db_says_so() {
+    let library = Library::new();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(library.db())
+        .unwrap();
+    let time = Duration::from_micros(1_798_052_097_089_899);
+    file.set_modified(std::time::UNIX_EPOCH + time).unwrap();
+    let size = file.metadata().unwrap().len();
+    let status = |db: &str| {
+        let payload = serde_json::json!({ "lines": 16, "db": db }).to_string();
+        library.build_index(Some(&payload));
+        library.open().info.status
+    };
+    let same = format!("{size}|2026-12-23T18:54:57.089899Z");
+    assert_eq!(status(&same), "compatible");
+    for other in [
+        format!("{size}|2026-12-23T18:54:58.089899Z"),
+        format!("{}|2026-12-23T18:54:57.089899Z", size + 1),
+    ] {
+        let status = status(&other);
+        assert!(
+            status.starts_with("compatible; the app has not matched"),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn a_phrase_is_found_over_the_app_s_footnotes() {
+    let library = Library::with(&format!(
+        "{LIBRARY} UPDATE line_content SET content = 'אמר<sup class=\"footnote-marker\">1</sup>\
+         <i class=\"footnote\">הערת שוליים</i> רבי יוחנן' WHERE id = 51;"
+    ));
+    let search = library.open();
+    let hit = &search.search(&request("אמר רבי", |_| {})).unwrap().hits[0];
+    assert_eq!((hit.book_id, hit.text_status), (Some(5), "ok"));
+    assert!(hit.snippet.contains("«אמר»"), "{}", hit.snippet);
+    assert!(hit.snippet.contains("«רבי» יוחנן"), "{}", hit.snippet);
+}
+
+#[test]
+fn more_words_than_a_search_expands_to_are_reported() {
+    let letters = || ('א'..='ת').filter(|c| !"ךםןףץ".contains(*c));
+    let mut words = Vec::new();
+    for a in letters() {
+        for b in letters() {
+            words.extend(letters().take(5).map(|c| format!("קק{a}{b}{c}")));
+        }
+    }
+    assert!(words.len() > 2000);
+    let library = Library::with(&format!(
+        "{LIBRARY} UPDATE line_content SET content = '{}' WHERE id = 51;",
+        words.join(" ")
+    ));
+    let search = library.open();
+    let truncated = |word: &str| {
+        let part = |r: &mut SearchRequest| r.options.partial_word = true;
+        search.search(&request(word, part)).unwrap().truncated
+    };
+    assert!(truncated("קק"));
+    assert!(!truncated("קקאב"));
+}
+
+#[test]
+fn the_most_costly_searches_are_bounded() {
+    let lexicons = super::lexicons::Lexicons::open(None, None);
+    let options = |words: usize, set: fn(&mut SearchRequest)| {
+        let req = request(&vec!["שבת"; words].join(" "), set);
+        super::query::search_options(&req, &lexicons).map(Option::unwrap)
+    };
+    let (cross, most) = (super::query::CROSS_LINE_WORDS, super::query::MAX_WORDS);
+    assert!(options(cross, |_| {}).unwrap().cross_line);
+    assert!(!options(cross + 1, |_| {}).unwrap().cross_line);
+    // words with any letters around them stay in one line too, other forms do not
+    let any_letters: [fn(&mut SearchRequest); 3] = [
+        |r| r.options.partial_word = true,
+        |r| r.options.prefixes = true,
+        |r| r.options.suffixes = true,
+    ];
+    for set in any_letters {
+        assert!(!options(2, set).unwrap().cross_line);
+    }
+    let grammar = |r: &mut SearchRequest| r.options.grammatical_prefixes = true;
+    assert!(options(2, grammar).unwrap().cross_line);
+    assert_eq!(options(most, |_| {}).unwrap().terms.len(), most);
+    let e = options(most + 1, |_| {}).unwrap_err().to_string();
+    assert!(
+        e.contains(&(most + 1).to_string()) && e.contains(&format!("up to {most}")),
+        "{e}"
+    );
+    let fuzzy = |r: &mut SearchRequest| r.mode = Mode::Fuzzy;
+    assert!(options(super::query::MAX_FUZZY_WORDS, fuzzy).is_ok());
+    assert!(options(super::query::MAX_FUZZY_WORDS + 1, fuzzy).is_err());
+    // the excluded words count too
+    let e = options(most, |r| r.negative_query = Some("סוד".into()));
+    assert!(e.is_err());
+}
+
+#[test]
+fn a_search_that_takes_too_long_is_stopped() {
+    let library = Library::new();
+    let index = library.open_index();
+    let words = super::query::search_options(&request("שבת", |_| {}), &index.lexicons);
+    let words = words.unwrap().unwrap();
+    index
+        .with_handles(|open| {
+            let search = |late: bool, limit| {
+                super::within(limit, |cancel| {
+                    while late && !cancel.is_cancelled() {
+                        std::thread::yield_now();
+                    }
+                    open.library
+                        .search_options_cancellable(&words, Some(cancel))
+                })
+            };
+            assert_eq!(search(false, super::SEARCH_TIME)?.hits.len(), 2);
+            let e = search(true, Duration::from_millis(10)).err().unwrap();
+            assert!(e.to_string().contains("was stopped after"), "{e:#}");
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test]
@@ -454,7 +655,8 @@ fn results_group_by_heading() {
         .iter()
         .map(|m| (m.line_index, m.reference.as_str()))
         .collect();
-    assert_eq!(merged, [(Some(2), "שבת א, ב"), (Some(3), "שבת א, ג")]);
+    let chapter = "הלכות שבת, פרק ראשון";
+    assert_eq!(merged, [(Some(2), chapter), (Some(3), chapter)]);
     let rest = grouped("same_section", 1).unwrap();
     assert_eq!((rest.group_count, rest.returned), (Some(4), 3));
     assert_eq!(rest.hits[0].line_index, Some(5));
@@ -484,7 +686,17 @@ fn orders_put_foundational_works_and_early_eras_first() {
 fn personal_books_and_pdfs_are_searched_beside_the_library() {
     let library = Library::new();
     library.build_user_index(&[
-        ("uid:7", true, &[("מאמר על שבת קודש ועוד", 0), ("סיום", 1)]),
+        (
+            "uid:7",
+            true,
+            &[
+                ("<h1>חידושיי</h1>", 0),
+                ("<h2>פרק א</h2>", 1),
+                ("<h2>פרק <b>ב</b></h2>", 2),
+                ("מאמר על שבת קודש ועוד", 3),
+                ("<h2>פרק ג</h2>", 4),
+            ],
+        ),
         (
             "Users/x/ספרים/קובץ.pdf",
             true,
@@ -502,7 +714,7 @@ fn personal_books_and_pdfs_are_searched_beside_the_library() {
         .unwrap();
 
     let search = library.open();
-    assert_eq!(search.info.documents, 21);
+    assert_eq!(search.info.documents, 24);
     let req = request("שבת", |r| r.offset = 2);
     let out = search.search(&req).unwrap();
     assert_eq!((out.total, out.returned), (5, 3));
@@ -515,8 +727,9 @@ fn personal_books_and_pdfs_are_searched_beside_the_library() {
             personal.title.as_str(),
             personal.line_index
         ),
-        (&SearchHitSource::User, "חידושיי", Some(0))
+        (&SearchHitSource::User, "חידושיי", Some(3))
     );
+    assert_eq!(personal.reference, "חידושיי, פרק ב");
     assert_eq!(personal.book_uid.as_deref(), Some("uid:7"));
     assert!(
         personal.snippet.contains("על «שבת» קודש"),
@@ -527,6 +740,9 @@ fn personal_books_and_pdfs_are_searched_beside_the_library() {
         (&pdf.source, pdf.title.as_str(), pdf.page),
         (&SearchHitSource::Pdf, "קובץ", Some(3))
     );
+    assert_eq!(pdf.reference, "קובץ, עמוד 3");
+    let root = if cfg!(windows) { "" } else { "/" };
+    assert_eq!(pdf.file_path, format!("{root}Users/x/ספרים/קובץ.pdf"));
     assert_eq!(pdf.snippet, "עמוד ראשון «שבת» בעמוד השלישי");
     assert_eq!(
         (attached.library.as_deref(), attached.text_status),
@@ -634,6 +850,13 @@ fn without_the_app_s_files_the_built_in_lists_widen_the_search() {
 fn the_app_s_files_are_only_read() {
     let library = Library::new();
     library.build_user_index(&[("uid:1", true, &[("שבת", 0)])]);
+    // What opening for writing would make again, and clean up.
+    for dir in ["library", "user"].map(|name| library.index().join(name)) {
+        std::fs::remove_file(dir.join(".seforim-open.lock")).unwrap();
+        let temp = dir.join("0123456789abcdef0123456789abcdef.fmi.tmp");
+        let temp = std::fs::File::create(temp).unwrap();
+        temp.set_modified(std::time::UNIX_EPOCH).unwrap();
+    }
     let before = library.index_files();
     let search = library.open();
     assert_eq!(search.search(&request("שבת", |_| {})).unwrap().total, 3);
@@ -642,6 +865,85 @@ fn the_app_s_files_are_only_read() {
     // Tantivy's own lock on reading `meta.json`: empty, and there after any reader.
     after.retain(|path, _| before.contains_key(path) || !path.ends_with(".tantivy-meta.lock"));
     assert_eq!(before, after);
+}
+
+#[test]
+fn personal_titles_are_read_without_a_trace() {
+    let library = Library::new();
+    library.build_user_index(&[("uid:7", true, &[("שבת", 0)])]);
+    let title = || {
+        library
+            .open()
+            .search(&request("שבת", |r| r.offset = 2))
+            .unwrap()
+            .hits[0]
+            .title
+            .clone()
+    };
+    let beside = || {
+        let files = std::fs::read_dir(library.root.path()).unwrap();
+        let mut names: Vec<_> = files
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.retain(|name| name.starts_with("user_books"));
+        names.sort();
+        names
+    };
+    let path = library.root.path().join("user_books.db");
+    let app = Connection::open(&path).unwrap();
+    app.execute_batch(
+        "PRAGMA journal_mode=WAL; CREATE TABLE book (id INTEGER, title TEXT);
+         INSERT INTO book VALUES (7, 'חידושיי');",
+    )
+    .unwrap();
+    // the app has it open, with changes only its log holds
+    assert_eq!(title(), "חידושיי");
+    drop(app);
+    assert_eq!(beside(), ["user_books.db"]);
+    assert_eq!(title(), "חידושיי");
+    assert_eq!(beside(), ["user_books.db"]);
+}
+
+#[test]
+fn the_new_index_is_searched_with_the_lists_of_its_app() {
+    let library = Library::new();
+    let dictionaries = library.root.path().join("dictionaries");
+    std::fs::create_dir(&dictionaries).unwrap();
+    let left = dictionaries.join("Acronyms.json");
+    std::fs::write(&left, r#"{"ס\"נ":["מצות עשה"]}"#).unwrap();
+    let source = |args: crate::paths::PathArgs| {
+        let paths = crate::paths::PathArgs {
+            db: Some(library.db()),
+            index: Some(library.index()),
+            ..args
+        };
+        let paths = paths.resolve().unwrap();
+        assert_eq!(paths.dictionaries_dir.as_ref(), Some(&dictionaries));
+        let search = crate::reload::open_search(&paths).unwrap().unwrap();
+        search.info.acronyms_source.clone()
+    };
+    // files an older app left beside the library
+    assert_eq!(source(Default::default()), "built-in");
+    let named = crate::paths::PathArgs {
+        dictionaries_dir: Some(dictionaries.clone()),
+        ..Default::default()
+    };
+    assert_eq!(source(named), left.to_string_lossy());
+}
+
+#[test]
+fn an_index_is_closed_after_a_few_idle_seconds() {
+    let library = Library::new();
+    let index = library.open_index();
+    let search = || index.search(&request("סוד", |_| {})).unwrap().total_count;
+    assert_eq!(search(), 1);
+    index.slot.lock().last_used -= super::IDLE;
+    let start = std::time::Instant::now();
+    while index.slot.lock().open.is_some() {
+        assert!(start.elapsed() < Duration::from_secs(20), "still open");
+        std::thread::sleep(crate::idle::TICK);
+    }
+    assert_eq!(search(), 1);
 }
 
 #[test]
@@ -711,6 +1013,21 @@ fn unusable_indexes_say_why() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_read_only_copy_without_its_lock_file_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let library = Library::new();
+    let dir = library.index().join("library");
+    std::fs::remove_file(dir.join(".tantivy-meta.lock")).unwrap();
+    let mode = |mode| std::fs::set_permissions(&dir, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o555);
+    let e = format!("{:#}", library.try_open().err().unwrap());
+    mode(0o755);
+    assert!(e.contains(".tantivy-meta.lock is missing"), "{e}");
+    assert!(!e.contains("Update otzaria-mcp"), "{e}");
+}
+
 #[test]
 fn a_new_index_wins_over_one_the_previous_engine_left() {
     let library = Library::new();
@@ -730,6 +1047,7 @@ fn a_rebuilt_index_is_a_new_version_of_the_library() {
         index: Some(library.index()),
         lexical_db: None,
         dictionaries_dir: None,
+        dictionaries_named: false,
         snapshot: false,
     };
     let before = crate::reload::fingerprint(&paths);

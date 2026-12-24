@@ -4,7 +4,7 @@
 
 use std::sync::LazyLock;
 
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use regex::Regex;
 use search_engine::api::search_engine::{SearchScope, WordMatchMode};
 use seforim_engine::{
@@ -17,6 +17,15 @@ use crate::search::{fuzzy_distance, parse_scope, parse_word_match, Mode, SearchR
 
 /// Words of context on each side of a snippet (the app's value).
 pub(super) const CONTEXT_WORDS: usize = 8;
+
+/// The longest phrase also sought over the end of a line: the engine's pass for that
+/// takes time by the square of the number of words, and memory by the number.
+pub(super) const CROSS_LINE_WORDS: usize = 30;
+
+/// The most words of one search: each takes the engine about 3 MB, and up to 20 MB in a
+/// fuzzy one.
+pub(super) const MAX_WORDS: usize = 200;
+pub(super) const MAX_FUZZY_WORDS: usize = 50;
 
 /// The words between neighbours of a quoted phrase in a fuzzy search with `lexical.db`.
 const LEXICAL_PHRASE_GAP: u32 = 1;
@@ -160,6 +169,9 @@ pub(super) fn search_options(
     } else {
         crate::search::WordOptions::default()
     };
+    // Any letters around a word: thousands of forms, which make the engine's pass over a
+    // line's end take up to half a minute, for about one hit in a hundred.
+    let any_letters = options.partial_word || options.prefixes || options.suffixes;
     let several = words.len() > 1;
     let mut terms: Vec<WordSpec> = words
         .iter()
@@ -229,6 +241,18 @@ pub(super) fn search_options(
         }));
     }
 
+    let most = if mode == Mode::Fuzzy {
+        MAX_FUZZY_WORDS
+    } else {
+        MAX_WORDS
+    };
+    ensure!(
+        terms.len() <= most,
+        "the query has {} words, and one search takes up to {most}: search for a short \
+         distinctive part of the text",
+        terms.len()
+    );
+
     let texts: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
     let phrase_alternatives = if options.acronyms && !vocalized {
         lexicons
@@ -256,7 +280,7 @@ pub(super) fn search_options(
         exclude,
         phrase_alternatives,
         // Only a phrase continues to the next line.
-        cross_line: ordered && !vocalized,
+        cross_line: ordered && !vocalized && !any_letters && words.len() <= CROSS_LINE_WORDS,
         same_section: advanced && matches!(scope, SearchScope::SameSection),
         lexical_fuzzy: lexical.is_some(),
         ..SearchOptions::default()

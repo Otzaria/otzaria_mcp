@@ -21,8 +21,9 @@
 //!
 //! `lexical.db` sits next to `seforim.db` (as in the app). The advanced-search
 //! dictionaries (`dictionary.json`, `search_acronyms.json` / `Acronyms.json`) are
-//! read from `<data root>/dictionaries`, where the app wrote them up to 0.9.98.3, else from
-//! the copies built in.
+//! read from the folder named by 1 or 2; with an index of the previous engine also from
+//! `<data root>/dictionaries`, where the app wrote them up to 0.9.98.3; else from the
+//! copies built in.
 
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
@@ -48,6 +49,8 @@ pub struct Paths {
     pub lexical_db: Option<PathBuf>,
     /// Folder holding `dictionary.json` / `search_acronyms.json` (advanced-search lexicons).
     pub dictionaries_dir: Option<PathBuf>,
+    /// The user named that folder: it was not found beside the library.
+    pub dictionaries_named: bool,
     pub snapshot: bool,
 }
 
@@ -152,6 +155,7 @@ impl PathArgs {
         });
 
         // --- advanced-search dictionaries (optional) ---
+        let dictionaries_named = self.dictionaries_dir.is_some();
         let dictionaries_dir = self.dictionaries_dir.or_else(|| {
             let mut candidates: Vec<PathBuf> = Vec::new();
             if let Some(d) = dd {
@@ -178,6 +182,7 @@ impl PathArgs {
             index,
             lexical_db,
             dictionaries_dir,
+            dictionaries_named,
             snapshot: self.snapshot,
         })
     }

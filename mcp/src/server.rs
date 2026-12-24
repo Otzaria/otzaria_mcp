@@ -168,7 +168,10 @@ pub struct SearchFilterParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FullTextSearchParams {
     /// Hebrew search query. Nikud/te'amim are handled by the engine; quote a phrase to
-    /// keep its words adjacent.
+    /// keep its words adjacent. A few distinctive words find a passage better than all of
+    /// it: with the app's newer index a query has at most 200 words (50 in fuzzy mode), and
+    /// a phrase of more than 30, or one with prefixes/suffixes/partial_word, is found only
+    /// within one line.
     pub query: String,
     /// Search mode: "advanced" (default; morphological options available), "exact",
     /// or "fuzzy" (edit distance per word, with lexical.db morphology when available).

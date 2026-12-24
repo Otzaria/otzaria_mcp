@@ -44,7 +44,7 @@ pub struct Inner {
 /// A metadata-only stamp. Unix must stat the path without opening a file
 /// descriptor: a raw close could drop locks on another SQLite connection.
 #[derive(PartialEq, Eq)]
-struct FileVersion {
+pub(crate) struct FileVersion {
     created: Option<SystemTime>,
     modified: Option<SystemTime>,
     len: u64,
@@ -55,7 +55,7 @@ struct FileVersion {
 }
 
 impl FileVersion {
-    fn read(path: &Path) -> std::io::Result<Self> {
+    pub(crate) fn read(path: &Path) -> std::io::Result<Self> {
         #[cfg(not(windows))]
         let metadata = path.metadata()?;
         #[cfg(windows)]

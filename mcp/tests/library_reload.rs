@@ -20,6 +20,7 @@ fn paths(root: &Path, indexed: bool) -> Paths {
         index: indexed.then(|| root.join("index")),
         lexical_db: None,
         dictionaries_dir: None,
+        dictionaries_named: false,
         snapshot: false,
     }
 }
