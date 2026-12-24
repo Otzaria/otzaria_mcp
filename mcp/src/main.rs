@@ -26,7 +26,8 @@ PATH OPTIONS (precedence: flags > env > --data-dir > auto-detection):
     --lexical-db <path>   Path to lexical.db (fuzzy)    [env: OTZARIA_LEXICAL_DB]
     --dictionaries-dir <dir>
                           Folder with dictionary.json / search_acronyms.json (advanced-
-                          search translation and acronym options) [env: OTZARIA_DICTIONARIES_DIR]
+                          search translation and acronym options), read before the
+                          built-in copies [env: OTZARIA_DICTIONARIES_DIR]
     --data-dir <root>     Otzaria data root; two layouts auto-detected:
                             <root>/otzaria/seforim.db + <root>/index   (download root)
                             <root>/seforim.db          + <root>/index   (library dir)

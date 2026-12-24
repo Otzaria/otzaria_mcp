@@ -117,8 +117,10 @@ impl Index {
             engine_version: ENGINE_VERSION.to_string(),
             documents,
             lexical_dictionary: index.lexicons.lexical.is_some(),
-            translation_dictionary: index.lexicons.has_translations(),
-            acronyms_dictionary: index.lexicons.has_acronyms(),
+            translation_dictionary: true,
+            acronyms_dictionary: true,
+            translation_source: index.lexicons.translation_list.source(),
+            acronyms_source: index.lexicons.acronym_list.source(),
             line_source: db_path.to_string_lossy().into_owned(),
         };
         Ok((index, info))

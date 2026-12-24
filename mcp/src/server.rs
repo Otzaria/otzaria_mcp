@@ -129,10 +129,10 @@ pub struct WordOptionsParams {
     /// Ignore geresh/gershayim typed in the words.
     #[serde(default)]
     pub ignore_quotes: bool,
-    /// Expand acronyms both ways (needs search_acronyms.json, see library_info).
+    /// Expand acronyms both ways (the list used: acronyms_source in library_info).
     #[serde(default)]
     pub acronyms: bool,
-    /// Expand words with their Aramaic↔Hebrew translations (needs dictionary.json).
+    /// Expand words with their Aramaic↔Hebrew translations (the list used: translation_source in library_info).
     #[serde(default)]
     pub aramaic_translation: bool,
 }

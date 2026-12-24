@@ -85,8 +85,8 @@ cargo build --locked --release      # הבינארי: target/release/otzaria-mcp
 האינדקס ב-`index/` (האפליקציה שמה אותו ליד תיקיית הספרייה, או תחת שורש הנתונים בהתקנות
 ישנות — שניהם נבדקים), `lexical.db` ליד `seforim.db`, ומילוני החיפוש המתקדם
 (`dictionary.json`, `search_acronyms.json` ובהיעדרו `Acronyms.json`) ב-`dictionaries/` שתחת
-שורש הנתונים של המשתמש. האפליקציה כתבה אותם שם עד גרסה 0.9.98.3; כשהם חסרים, `acronyms`
-ו-`aramaic_translation` לא מרחיבים את החיפוש, ו-`library_info` מציין זאת.
+שורש הנתונים של המשתמש. האפליקציה כתבה אותם שם עד גרסה 0.9.98.3; כשהם חסרים נקרא העותק
+שמוטמע בשרת. `library_info` מציין מאיפה כל מילון נקרא.
 אם הנתיבים לא זוהו או שהאינדקס הוגדר בנפרד באפליקציה, אפשר לציין אותם ב-`--db`/`--index`.
 
 `--snapshot` פותח את ה-DB עם `immutable=1` (snapshot סגור; אחרת פתיחה read-only מודעת-WAL).

@@ -17,9 +17,9 @@
 //!     index directory; without it (or for books missing from it) hits sort by book number.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, RwLock, RwLockReadGuard};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -30,6 +30,9 @@ use search_engine::api::search_engine::{
     FacetCount, ResultGrouping, ResultsOrder, SearchEngine, SearchPageResult, SearchResult,
     SearchScope, TextStatus, WordMatchMode,
 };
+use search_engine::api::search_lexicons::{prepare_search_lexicons, SearchLexiconInput};
+
+use crate::dictionaries::Dictionary;
 
 pub struct Search {
     engine: Engine,
@@ -40,8 +43,33 @@ enum Engine {
     // Preserve the adapter's serialization policy while sharing the engine's
     // caches and process-wide line source. Admission limits workers before this
     // mutex; removing it would require separate safety and contention analysis.
-    Previous(Box<Mutex<SearchEngine>>),
+    Previous(Box<Previous>),
     Seforim(Box<crate::seforim::Index>),
+}
+
+struct Previous {
+    engine: Mutex<SearchEngine>,
+    translations: Dictionary,
+    acronyms: Dictionary,
+}
+
+impl Previous {
+    /// The engine, given the word lists that `options` uses on their first use.
+    fn lock(&self, options: &WordOptions) -> MutexGuard<'_, SearchEngine> {
+        let mut engine = self.engine.lock().unwrap_or_else(|p| p.into_inner());
+        let input = |dictionary: &Dictionary| SearchLexiconInput {
+            path: dictionary.source(),
+            bytes: Some(dictionary.json()),
+        };
+        let translations = (options.aramaic_translation && !engine.has_translation_dictionary())
+            .then(|| input(&self.translations));
+        let acronyms =
+            (options.acronyms && !engine.has_acronyms_dictionary()).then(|| input(&self.acronyms));
+        if translations.is_some() || acronyms.is_some() {
+            engine.install_search_lexicons(&prepare_search_lexicons(translations, acronyms));
+        }
+        engine
+    }
 }
 
 /// What was opened, for `library_info`.
@@ -56,6 +84,9 @@ pub struct IndexInfo {
     pub lexical_dictionary: bool,
     pub translation_dictionary: bool,
     pub acronyms_dictionary: bool,
+    /// Where the two are read from: the app's file, or `built-in`.
+    pub translation_source: String,
+    pub acronyms_source: String,
     /// The seforim.db the engine reads official books' line text from.
     pub line_source: String,
 }
@@ -302,15 +333,6 @@ struct LineUse<'a> {
     path: &'a Path,
 }
 
-/// The acronyms the app's search uses, when it keeps them apart from its dictionary tool's.
-pub(crate) fn acronyms_file(dictionaries: Option<&Path>) -> &'static str {
-    let search = "search_acronyms.json";
-    match dictionaries {
-        Some(dir) if dir.join(search).is_file() => search,
-        _ => "Acronyms.json",
-    }
-}
-
 /// Fail while the app applies an update to the database at `path`.
 pub(crate) fn ensure_not_updating(path: &Path) -> Result<()> {
     if crate::idle::update_marker(path).exists() {
@@ -384,8 +406,8 @@ pub fn release_idle_line_source(idle: Duration, force: &dyn Fn(&Path) -> bool) -
 impl Search {
     /// Open the app's index read-only. Fails cleanly on an incompatible index instead of
     /// letting the engine panic. Points the engine's library line source at `db_path`, and
-    /// loads the optional lexicons: `lexical.db` (fuzzy morphology) and the advanced-mode
-    /// dictionaries `dictionary.json` (Aramaic translation) and [`acronyms_file`].
+    /// loads the optional `lexical.db` (fuzzy morphology). The advanced mode's word lists
+    /// ([`crate::dictionaries`]) are loaded by the first search that uses them.
     pub fn open(
         index_dir: &Path,
         lexical_db: Option<&Path>,
@@ -439,14 +461,12 @@ impl Search {
         let lexical = lexical_db
             .and_then(Path::to_str)
             .is_some_and(|p| engine.set_magic_dictionary_path(p.to_string()));
-        let dict = |name: &str| -> Option<String> {
-            let p: PathBuf = dictionaries_dir?.join(name);
-            p.is_file().then(|| p.to_string_lossy().into_owned())
+        let documents = engine.get_document_count();
+        let previous = Previous {
+            translations: Dictionary::translations(dictionaries_dir),
+            acronyms: Dictionary::acronyms(dictionaries_dir),
+            engine: Mutex::new(engine),
         };
-        let translation =
-            dict("dictionary.json").is_some_and(|p| engine.set_translation_dictionary_path(p));
-        let acronyms = dict(acronyms_file(dictionaries_dir))
-            .is_some_and(|p| engine.set_acronyms_dictionary_path(p));
 
         let info = IndexInfo {
             path: index_str,
@@ -454,14 +474,16 @@ impl Search {
             found_schema_version: compat.found_schema_version,
             engine_schema_version: compat.required_schema_version,
             engine_version: compat.engine_version,
-            documents: engine.get_document_count(),
+            documents,
             lexical_dictionary: lexical,
-            translation_dictionary: translation,
-            acronyms_dictionary: acronyms,
+            translation_dictionary: true,
+            acronyms_dictionary: true,
+            translation_source: previous.translations.source(),
+            acronyms_source: previous.acronyms.source(),
             line_source: db_str,
         };
         Ok(Search {
-            engine: Engine::Previous(Box::new(Mutex::new(engine))),
+            engine: Engine::Previous(Box::new(previous)),
             info,
         })
     }
@@ -472,7 +494,7 @@ impl Search {
 
     pub fn search(&self, req: &SearchRequest) -> Result<SearchResponse> {
         let page = match &self.engine {
-            Engine::Previous(engine) => self.search_previous(engine, req)?,
+            Engine::Previous(previous) => self.search_previous(previous, req)?,
             Engine::Seforim(index) => index.search(req)?,
         };
         let hits: Vec<SearchHit> = page
@@ -492,13 +514,13 @@ impl Search {
 
     fn search_previous(
         &self,
-        engine: &Mutex<SearchEngine>,
+        previous: &Previous,
         req: &SearchRequest,
     ) -> Result<SearchPageResult> {
         let order = parse_order(&req.order)?;
         let grouping = parse_grouping(&req.grouping)?;
         let _lines = line_use(Path::new(&self.info.line_source))?;
-        let engine = lock(engine);
+        let engine = previous.lock(&req.options);
         match req.effective_mode() {
             Mode::Exact => engine.search_and_count_exact(
                 req.query.clone(),
@@ -564,12 +586,12 @@ impl Search {
     /// Hit counts per child facet under `facet_prefix` (`/` = top-level categories,
     /// `/era`, `/author`, or any category path).
     pub fn facet_counts(&self, req: &SearchRequest, facet_prefix: &str) -> Result<Vec<FacetCount>> {
-        let engine = match &self.engine {
-            Engine::Previous(engine) => engine,
+        let previous = match &self.engine {
+            Engine::Previous(previous) => previous,
             Engine::Seforim(index) => return index.facet_counts(req, facet_prefix),
         };
         let _lines = line_use(Path::new(&self.info.line_source))?;
-        let engine = lock(engine);
+        let engine = previous.lock(&req.options);
         let prefix = facet_prefix.to_string();
         match req.effective_mode() {
             Mode::Exact => engine.get_facet_counts_exact(
@@ -623,12 +645,12 @@ impl Search {
 
     /// Hit counts per indexed book (`file_path` → count).
     pub fn count_by_book(&self, req: &SearchRequest) -> Result<HashMap<String, u32>> {
-        let engine = match &self.engine {
-            Engine::Previous(engine) => engine,
+        let previous = match &self.engine {
+            Engine::Previous(previous) => previous,
             Engine::Seforim(index) => return index.count_by_book(req),
         };
         let _lines = line_use(Path::new(&self.info.line_source))?;
-        let engine = lock(engine);
+        let engine = previous.lock(&req.options);
         match req.effective_mode() {
             Mode::Exact => engine.count_by_book_exact(
                 req.query.clone(),
@@ -699,10 +721,6 @@ impl Search {
             "library_fallbacks": s.library_fallbacks,
         })
     }
-}
-
-fn lock(engine: &Mutex<SearchEngine>) -> std::sync::MutexGuard<'_, SearchEngine> {
-    engine.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 #[derive(Debug, Serialize)]

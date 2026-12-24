@@ -1,9 +1,10 @@
 //! The app's word lists, which the new engine leaves to its host: Aramaic translations
-//! (`dictionary.json`), acronyms ([`crate::search::acronyms_file`]) and the word forms of
-//! `lexical.db` that a fuzzy search adds. Same rules and caps as the previous engine's.
+//! and acronyms ([`crate::dictionaries`]), and the word forms of `lexical.db` that a fuzzy
+//! search adds. Same rules and caps as the previous engine's.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
@@ -11,49 +12,39 @@ use seforim_engine::{WordForm, WordSpec};
 use serde_json::Value;
 
 use super::query::split_words;
+use crate::dictionaries::Dictionary;
 
 /// Expansions kept per word, for translations and for acronyms.
 const MAX_EXPANSIONS: usize = 16;
 
-#[derive(Default)]
 pub(super) struct Lexicons {
     pub(super) lexical: Option<Lexical>,
-    translations: Option<Translations>,
-    acronyms: Option<Acronyms>,
+    pub(super) translation_list: Dictionary,
+    pub(super) acronym_list: Dictionary,
+    // Filled by the first search that uses them.
+    translations: OnceLock<Translations>,
+    acronyms: OnceLock<Acronyms>,
 }
 
 impl Lexicons {
     pub(super) fn open(lexical_db: Option<&Path>, dictionaries: Option<&Path>) -> Lexicons {
-        let json = |name: &str| -> Option<BTreeMap<String, Value>> {
-            let raw = std::fs::read_to_string(dictionaries?.join(name)).ok()?;
-            serde_json::from_str(&raw)
-                .map_err(|e| eprintln!("otzaria-mcp: cannot read {name}: {e}"))
-                .ok()
-        };
         Lexicons {
             lexical: lexical_db.and_then(|path| {
                 Lexical::open(path)
                     .map_err(|e| eprintln!("otzaria-mcp: cannot use lexical.db: {e:#}"))
                     .ok()
             }),
-            translations: json("dictionary.json").map(Translations::new),
-            acronyms: json(crate::search::acronyms_file(dictionaries)).map(Acronyms::new),
+            translation_list: Dictionary::translations(dictionaries),
+            acronym_list: Dictionary::acronyms(dictionaries),
+            translations: OnceLock::new(),
+            acronyms: OnceLock::new(),
         }
-    }
-
-    pub(super) fn has_translations(&self) -> bool {
-        self.translations.is_some()
-    }
-
-    pub(super) fn has_acronyms(&self) -> bool {
-        self.acronyms.is_some()
     }
 
     /// The word's translations, Aramaic to Hebrew and then Hebrew to Aramaic.
     pub(super) fn translate(&self, word: &str) -> Vec<String> {
-        let Some(t) = &self.translations else {
-            return Vec::new();
-        };
+        let load = || Translations::new(object(&self.translation_list));
+        let t = self.translations.get_or_init(load);
         let key = normalize(word.trim());
         let mut out: Vec<String> = Vec::new();
         for list in [t.forward.get(&key), t.reverse.get(&key)] {
@@ -69,9 +60,8 @@ impl Lexicons {
     /// Phrases searched beside the whole query: a lone acronym's expansions, or the
     /// acronyms of a query that is a known expansion.
     pub(super) fn acronym_phrases(&self, query: &[&str]) -> Vec<Vec<String>> {
-        let Some(a) = &self.acronyms else {
-            return Vec::new();
-        };
+        let load = || Acronyms::new(object(&self.acronym_list));
+        let a = self.acronyms.get_or_init(load);
         let words: Vec<String> = query.iter().map(|w| normalize(w)).collect();
         match words.as_slice() {
             [] => Vec::new(),
@@ -164,7 +154,7 @@ fn gloss_words(gloss: &str) -> Vec<String> {
     out
 }
 
-// ── Acronyms.json: {acronym: [expansion, …]} ─────────────────────────────────
+// ── acronyms: {acronym: [expansion, …]} ──────────────────────────────────────
 
 struct Acronyms {
     /// Acronym (without quotes) → its expansions, each a list of words.
@@ -207,6 +197,10 @@ impl Acronyms {
         }
         a
     }
+}
+
+fn object(dictionary: &Dictionary) -> BTreeMap<String, Value> {
+    serde_json::from_slice(&dictionary.json()).unwrap_or_default()
 }
 
 /// A JSON object's members by key: the caps above depend on the order, not on the file's.
@@ -681,4 +675,19 @@ pub(super) fn fold_presentation_forms(text: &str) -> String {
         out.push_str(folded);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_is_loaded_by_the_first_search_that_uses_it() {
+        let lexicons = Lexicons::open(None, None);
+        assert!(lexicons.translations.get().is_none() && lexicons.acronyms.get().is_none());
+        assert_eq!(lexicons.translate("רזא"), ["סוד"]);
+        assert!(lexicons.translations.get().is_some() && lexicons.acronyms.get().is_none());
+        let phrases = lexicons.acronym_phrases(&["ק\"ש"]);
+        assert!(phrases.contains(&vec!["קריאת".to_string(), "שמע".to_string()]));
+    }
 }

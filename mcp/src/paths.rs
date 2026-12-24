@@ -21,7 +21,8 @@
 //!
 //! `lexical.db` sits next to `seforim.db` (as in the app). The advanced-search
 //! dictionaries (`dictionary.json`, `search_acronyms.json` / `Acronyms.json`) are
-//! read from `<data root>/dictionaries`, where the app wrote them up to 0.9.98.3.
+//! read from `<data root>/dictionaries`, where the app wrote them up to 0.9.98.3, else from
+//! the copies built in.
 
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};

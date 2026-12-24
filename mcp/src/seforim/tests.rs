@@ -588,7 +588,9 @@ fn translations_and_acronyms_widen_the_search() {
     )
     .unwrap();
     let search = Search::open(&library.index(), None, &library.db(), Some(&dictionaries)).unwrap();
-    assert!(search.info.translation_dictionary && search.info.acronyms_dictionary);
+    let file = |name: &str| dictionaries.join(name).to_string_lossy().into_owned();
+    assert_eq!(search.info.translation_source, file("dictionary.json"));
+    assert_eq!(search.info.acronyms_source, file("Acronyms.json"));
     assert!(found(&search, "רזא", |_| {}).is_empty());
     assert_eq!(
         found(&search, "רזא", |r| r.options.aramaic_translation = true),
@@ -605,6 +607,27 @@ fn translations_and_acronyms_widen_the_search() {
     std::fs::write(dictionaries.join("search_acronyms.json"), own).unwrap();
     let search = Search::open(&library.index(), None, &library.db(), Some(&dictionaries)).unwrap();
     assert_eq!(acronym(&search), [(4, 5)]);
+}
+
+#[test]
+fn without_the_app_s_files_the_built_in_lists_widen_the_search() {
+    let library = Library::new();
+    let dictionaries = library.root.path().join("dictionaries");
+    std::fs::create_dir(&dictionaries).unwrap();
+    std::fs::write(dictionaries.join("dictionary.json"), "{").unwrap(); // unreadable: passed over
+    for dir in [None, Some(dictionaries.as_path())] {
+        let search = Search::open(&library.index(), None, &library.db(), dir).unwrap();
+        let info = &search.info;
+        assert!(info.translation_dictionary && info.acronyms_dictionary);
+        assert_eq!(info.translation_source, "built-in");
+        assert_eq!(info.acronyms_source, "built-in");
+        assert!(found(&search, "רזא", |_| {}).is_empty());
+        let translated = found(&search, "רזא", |r| r.options.aramaic_translation = true);
+        assert_eq!(translated, [(5, 1)]);
+        assert!(found(&search, "ס\"נ", |_| {}).is_empty());
+        let acronym = found(&search, "ס\"נ", |r| r.options.acronyms = true);
+        assert_eq!(acronym, [(4, 5)]);
+    }
 }
 
 #[test]
