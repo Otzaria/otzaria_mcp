@@ -50,6 +50,7 @@ pub(crate) fn start() {
                 // Unix keep the search core's caches until WAL or an update needs release.
                 let search_idle = if cfg!(windows) { IDLE } else { Duration::MAX };
                 crate::search::release_idle_line_source(search_idle, &release_now);
+                crate::seforim::release_idle();
             });
         if let Err(e) = spawned {
             eprintln!("otzaria-mcp: cannot start the idle-connection reaper: {e}");

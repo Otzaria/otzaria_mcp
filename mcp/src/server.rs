@@ -16,7 +16,7 @@ use rmcp::{tool, tool_handler, tool_router, ErrorData, RoleServer, ServerHandler
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::db::{Db, Era};
+use crate::db::{Db, Era, ProtectedBookError};
 use crate::refs::{RefCandidate, ResolveOptions};
 use crate::reload::{Library, Snapshot};
 use crate::search::{self, Mode, SearchRequest, WordOptions};
@@ -129,10 +129,10 @@ pub struct WordOptionsParams {
     /// Ignore geresh/gershayim typed in the words.
     #[serde(default)]
     pub ignore_quotes: bool,
-    /// Expand acronyms both ways (needs Acronyms.json, see library_info).
+    /// Expand acronyms both ways (the list used: acronyms_source in library_info).
     #[serde(default)]
     pub acronyms: bool,
-    /// Expand words with their Aramaic↔Hebrew translations (needs dictionary.json).
+    /// Expand words with their Aramaic↔Hebrew translations (the list used: translation_source in library_info).
     #[serde(default)]
     pub aramaic_translation: bool,
 }
@@ -150,8 +150,8 @@ pub struct SearchFilterParams {
     /// include these books OR the selected categories (the app's scope-tree semantics).
     #[serde(default)]
     pub book_ids: Option<Vec<i64>>,
-    /// Restrict by era: "תורה שבכתב", "חז\"ל", "ראשונים", "אחרונים", "מחברי זמננו"
-    /// (or torah/chazal/rishonim/acharonim/modern).
+    /// Restrict by era: "תורה שבכתב", "חז\"ל", "גאונים", "ראשונים", "אחרונים",
+    /// "מחברי זמננו" (or torah/chazal/geonim/rishonim/acharonim/modern).
     #[serde(default)]
     pub eras: Option<Vec<String>>,
     /// Restrict by author name (as in get_book_info.authors).
@@ -168,7 +168,9 @@ pub struct SearchFilterParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FullTextSearchParams {
     /// Hebrew search query. Nikud/te'amim are handled by the engine; quote a phrase to
-    /// keep its words adjacent.
+    /// keep its words adjacent. A few distinctive words find a passage better than all of
+    /// it: with the app's newer index a query has at most 200 words (50 in fuzzy mode), and
+    /// a phrase of more than 30 with any of the word options is found only within one line.
     pub query: String,
     /// Search mode: "advanced" (default; morphological options available), "exact",
     /// or "fuzzy" (edit distance per word, with lexical.db morphology when available).
@@ -211,7 +213,8 @@ pub struct FullTextSearchParams {
     #[serde(default)]
     pub match_taamim: Option<bool>,
     /// "none" (default), "same_section" (one result per heading) or "identical_text"
-    /// (merge identical lines across books).
+    /// (merge identical lines across books; an error with the app's newer index, which no
+    /// longer has the data for it).
     #[serde(default)]
     pub grouping: Option<String>,
     /// Legacy single facet path (same as one entry of filters.facets).
@@ -475,7 +478,7 @@ fn word_options(p: Option<WordOptionsParams>) -> WordOptions {
 }
 
 /// A dimension facet value: '/' would read as hierarchy (the app's sanitisation).
-fn facet_segment(s: &str) -> String {
+pub(crate) fn facet_segment(s: &str) -> String {
     s.replace('/', "\u{05BE}").trim().to_string()
 }
 
@@ -535,11 +538,9 @@ fn invalid(e: impl std::fmt::Display) -> ErrorData {
 
 /// `get_text`'s read window: the `before` lines ahead of the starting line come on
 /// top of `limit`, at most 200 lines in all. Returns (start, limit).
-fn text_window(line_index: i64, before: i64, limit: i64, max_lines: i64) -> (i64, i64) {
-    // Leave at least one line for the requested address within a protected budget.
-    let before = before.min(max_lines - 1);
+fn text_window(line_index: i64, before: i64, limit: i64) -> (i64, i64) {
     let start = (line_index.max(0) - before).max(0);
-    (start, (limit + (line_index.max(0) - start)).min(max_lines))
+    (start, (limit + (line_index.max(0) - start)).min(200))
 }
 
 // ── tools ─────────────────────────────────────────────────────────────────────
@@ -572,7 +573,7 @@ impl OtzariaServer {
         let (snap, (stats, index, db_schema_version)) = run_blocking(admitted, self.lib.clone(), move |snap, db| {
             let stats = db.library_stats()?;
             let index = match &snap.search {
-                Some(s) => json!({ "available": true, "info": s.info, "line_source": search::line_source_state() }),
+                Some(s) => json!({ "available": true, "info": s.info, "line_source": s.line_source_state() }),
                 None => json!({ "available": false, "reason": snap.search_error }),
             };
             Ok((stats, index, db.db_schema_version()))
@@ -661,8 +662,8 @@ impl OtzariaServer {
                        a page number. Pass `version` to read another edition listed in \
                        get_book_info.versions. remove_nikud (and remove_teamim, which follows it by \
                        default) returns the text as the app's reader shows it with \"הסר ניקוד\": use \
-                       it for vocalized texts. A publisher-protected book returns at most \
-                       40 lines per call (the app's copy limit) and reports protection_level.",
+                       it for vocalized texts. The text of a publisher-protected book is not \
+                       available: the call fails with reason \"book_protected\".",
         annotations(read_only_hint = true)
     )]
     pub async fn get_text(
@@ -709,8 +710,7 @@ impl OtzariaServer {
         let teamim = p.remove_teamim.unwrap_or(nikud);
         let version = p.version.filter(|v| !v.trim().is_empty());
         let (snap, result) = run_blocking(admitted, self.lib.clone(), move |_snap, db| {
-            let cap = db.text_line_limit(book_id)?.unwrap_or(200);
-            let (line_index, limit) = text_window(line_index, before, limit, cap);
+            let (line_index, limit) = text_window(line_index, before, limit);
             db.get_text(book_id, line_index, limit, strip_html, version.as_deref())
         })
         .await?;
@@ -733,7 +733,8 @@ impl OtzariaServer {
                        description, source, author(s), generation and era, publication dates and places, \
                        topics, dependence type and collective title, base texts it depends on, default \
                        commentators/targumim, connection flags, nikud/te'amim flags, acronyms/aliases, \
-                       alternate structures, version titles (versions), and edition metadata (version_details).",
+                       alternate structures, version titles (versions), edition metadata (version_details), and \
+                       protection when the publisher restricted the book's text.",
         annotations(read_only_hint = true)
     )]
     pub async fn get_book_info(
@@ -804,7 +805,9 @@ impl OtzariaServer {
             let search = Self::search_of(snap)?;
             req.facets = build_facets(db, filters, legacy)?;
             let facets = req.facets.clone();
-            Ok((search.search(&req)?, facets))
+            let mut resp = search.search(&req)?;
+            db.withhold_protected_hits(&mut resp.hits)?;
+            Ok((resp, facets))
         })
         .await?;
         let (resp, facets) = resp;
@@ -1171,8 +1174,8 @@ impl OtzariaServer {
         name = "list_commentators",
         description = "Which commentators (text-dependent works) are linked to a book — or to a line / \
                        line range — with link counts per connection type, grouped and ordered by era \
-                       (תורה שבכתב, חז\"ל, ראשונים, אחרונים, מחברי זמננו, others) like the app's commentators \
-                       panel; default commentators/targumim first within each era.",
+                       (תורה שבכתב, חז\"ל, גאונים, ראשונים, אחרונים, מחברי זמננו, others) like the app's \
+                       commentators panel; default commentators/targumim first within each era.",
         annotations(read_only_hint = true)
     )]
     pub async fn list_commentators(
@@ -1265,7 +1268,8 @@ impl OtzariaServer {
         description = "Navigate the Otzaria category tree. With no category, returns the top-level \
                        categories. With a category_id or a title path (\"תנ\\\"ך/תורה\"), returns its description \
                        and path, its child categories (with recursive book counts) and the books directly \
-                       under it. Use has_children to drill down and book_id with get_text / get_book_info.",
+                       under it (leads_shelf books, listed first, come before the child \
+                       categories in the app). Use has_children to drill down and book_id with get_text / get_book_info.",
         annotations(read_only_hint = true)
     )]
     pub async fn browse_categories(
@@ -1330,7 +1334,9 @@ impl ServerHandler for OtzariaServer {
                  search_facet_counts to see where a phrase occurs); get_book_info has authors, era, \
                  publication data and descriptions; library_info reports versions and status. Every \
                  response includes schema_version (library db_version) and data_version (snapshot \
-                 fingerprint).",
+                 fingerprint). The text of publisher-protected books is withheld everywhere: get_text and \
+                 get_line_anchors refuse them, other results leave the text empty with \
+                 text_restricted=true.",
             )
     }
 }
@@ -1409,7 +1415,22 @@ where
         })
         .await
         .map_err(admission_error)?
-        .map_err(|e: anyhow::Error| ErrorData::internal_error(format!("{e:#}"), None))
+        .map_err(tool_error)
+}
+
+/// A protected book is a refusal the client can recognise, not a server failure.
+fn tool_error(e: anyhow::Error) -> ErrorData {
+    match e.downcast_ref::<ProtectedBookError>() {
+        Some(p) => ErrorData::invalid_request(
+            p.to_string(),
+            Some(json!({
+                "reason": "book_protected",
+                "book_id": p.book_id,
+                "protection_level": p.level,
+            })),
+        ),
+        None => ErrorData::internal_error(format!("{e:#}"), None),
+    }
 }
 
 fn admission_error(e: AdmissionError) -> ErrorData {
@@ -1457,15 +1478,13 @@ mod tests {
 
     #[test]
     fn get_text_window_keeps_before_on_top_of_limit_without_overflow() {
-        assert_eq!(text_window(10, 40, 50, 200), (0, 60));
-        assert_eq!(text_window(100, 40, 50, 200), (60, 90));
-        assert_eq!(text_window(100, 40, 200, 200), (60, 200));
-        assert_eq!(text_window(-5, 3, 10, 200), (0, 10));
+        assert_eq!(text_window(10, 40, 50), (0, 60));
+        assert_eq!(text_window(100, 40, 50), (60, 90));
+        assert_eq!(text_window(100, 40, 200), (60, 200));
+        assert_eq!(text_window(-5, 3, 10), (0, 10));
         // otzaria://open/book/1?index=9223372036854775807 reaches here unchanged
-        assert_eq!(text_window(i64::MAX, 0, 50, 200), (i64::MAX, 50));
-        assert_eq!(text_window(i64::MAX, 40, 200, 200), (i64::MAX - 40, 200));
-        assert_eq!(text_window(100, 40, 1, 40), (61, 40));
-        assert_eq!(text_window(100, 40, 200, 40), (61, 40));
+        assert_eq!(text_window(i64::MAX, 0, 50), (i64::MAX, 50));
+        assert_eq!(text_window(i64::MAX, 40, 200), (i64::MAX - 40, 200));
     }
 
     #[test]

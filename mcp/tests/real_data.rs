@@ -34,6 +34,7 @@ fn paths(db: PathBuf, index: Option<PathBuf>) -> Paths {
         index,
         lexical_db: None,
         dictionaries_dir: None,
+        dictionaries_named: false,
         snapshot: false,
     }
 }
