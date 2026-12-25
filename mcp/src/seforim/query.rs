@@ -18,8 +18,8 @@ use crate::search::{fuzzy_distance, parse_scope, parse_word_match, Mode, SearchR
 /// Words of context on each side of a snippet (the app's value).
 pub(super) const CONTEXT_WORDS: usize = 8;
 
-/// The longest phrase also sought over the end of a line: the engine's pass for that
-/// takes time by the square of the number of words, and memory by the number.
+/// The longest phrase also sought over the end of a line when its words have options: the
+/// engine's pass for that keeps every form of every word open, up to gigabytes for 200.
 pub(super) const CROSS_LINE_WORDS: usize = 30;
 
 /// The most words of one search: each takes the engine about 3 MB, and up to 20 MB in a
@@ -169,9 +169,6 @@ pub(super) fn search_options(
     } else {
         crate::search::WordOptions::default()
     };
-    // Any letters around a word: thousands of forms, which make the engine's pass over a
-    // line's end take up to half a minute, for about one hit in a hundred.
-    let any_letters = options.partial_word || options.prefixes || options.suffixes;
     let several = words.len() > 1;
     let mut terms: Vec<WordSpec> = words
         .iter()
@@ -280,7 +277,7 @@ pub(super) fn search_options(
         exclude,
         phrase_alternatives,
         // Only a phrase continues to the next line.
-        cross_line: ordered && !vocalized && !any_letters && words.len() <= CROSS_LINE_WORDS,
+        cross_line: ordered && !vocalized && (!options.any() || words.len() <= CROSS_LINE_WORDS),
         same_section: advanced && matches!(scope, SearchScope::SameSection),
         lexical_fuzzy: lexical.is_some(),
         ..SearchOptions::default()

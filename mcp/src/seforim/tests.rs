@@ -279,6 +279,13 @@ fn a_phrase_continues_to_the_next_line_but_not_over_a_heading() {
         hit.snippet
     );
     assert!(found(&search, "משה פרק", |_| {}).is_empty());
+    // also when a word has any letters around it
+    let part = |r: &mut SearchRequest| r.options.partial_word = true;
+    assert_eq!(found(&search, "ושה בו מלא", part), [(4, 1)]);
+    let prefixes = |r: &mut SearchRequest| r.options.prefixes = true;
+    assert_eq!(found(&search, "עושה בו מלאכה", prefixes), [(4, 1)]);
+    let suffixes = |r: &mut SearchRequest| r.options.suffixes = true;
+    assert_eq!(found(&search, "העושה בו מלאכ", suffixes), [(4, 1)]);
     // words sought anywhere in a line are not completed from the next one
     let paragraph = |r: &mut SearchRequest| r.scope = "same_paragraph".into();
     assert!(found(&search, "בו מלאכה", paragraph).is_empty());
@@ -287,6 +294,22 @@ fn a_phrase_continues_to_the_next_line_but_not_over_a_heading() {
     let mut fuzzy = SearchRequest::new("בו מלאכה", Mode::Fuzzy);
     fuzzy.distance = Some(0);
     assert_eq!(search.search(&fuzzy).unwrap().total, 0);
+}
+
+#[test]
+fn a_long_passage_is_found_over_the_end_of_a_line() {
+    let line = |stem: &str| {
+        let words: Vec<String> = ('א'..='ת').map(|c| format!("{stem}{c}")).collect();
+        words.join(" ")
+    };
+    let (first, second) = (line("גד"), line("זח"));
+    let library = Library::with(&format!(
+        "{LIBRARY} UPDATE line_content SET content = '{first}' WHERE id = 41;
+         UPDATE line_content SET content = '{second}' WHERE id = 42;"
+    ));
+    let passage = format!("{first} {second}");
+    assert!(passage.split(' ').count() > super::query::CROSS_LINE_WORDS);
+    assert_eq!(found(&library.open(), &passage, |_| {}), [(4, 1)]);
 }
 
 #[test]
@@ -560,20 +583,18 @@ fn the_most_costly_searches_are_bounded() {
         super::query::search_options(&req, &lexicons).map(Option::unwrap)
     };
     let (cross, most) = (super::query::CROSS_LINE_WORDS, super::query::MAX_WORDS);
-    assert!(options(cross, |_| {}).unwrap().cross_line);
-    assert!(!options(cross + 1, |_| {}).unwrap().cross_line);
-    // words with any letters around them stay in one line too, other forms do not
-    let any_letters: [fn(&mut SearchRequest); 3] = [
+    // a phrase continues to the next line at any length, one with word options up to a limit
+    let with_options: [fn(&mut SearchRequest); 2] = [
         |r| r.options.partial_word = true,
-        |r| r.options.prefixes = true,
-        |r| r.options.suffixes = true,
+        |r| r.options.grammatical_prefixes = true,
     ];
-    for set in any_letters {
-        assert!(!options(2, set).unwrap().cross_line);
+    for set in with_options {
+        assert!(options(cross, set).unwrap().cross_line);
+        assert!(!options(cross + 1, set).unwrap().cross_line);
     }
-    let grammar = |r: &mut SearchRequest| r.options.grammatical_prefixes = true;
-    assert!(options(2, grammar).unwrap().cross_line);
-    assert_eq!(options(most, |_| {}).unwrap().terms.len(), most);
+    let longest = options(most, |_| {}).unwrap();
+    assert!(longest.cross_line);
+    assert_eq!(longest.terms.len(), most);
     let e = options(most + 1, |_| {}).unwrap_err().to_string();
     assert!(
         e.contains(&(most + 1).to_string()) && e.contains(&format!("up to {most}")),

@@ -29,7 +29,7 @@ rmcp = { version = "2.2.0", features = ["transport-io", "schemars"] }
 search_engine = { package = "otzaria-search-core", git = "https://github.com/Otzaria/otzaria_search_engine", rev = "e5b040a56797a9ad8b0091516ec706b45adcc163" }
 # The engine of the app's new index (`<index>/library`), as a plain Rust crate: no C ABI
 # library to ship, and neither ONNX nor FAISS is compiled.
-seforim_engine = { package = "seforim-engine", git = "https://github.com/Otzaria/SeforimSearchEngine", rev = "4094bf5c43b62ab2c27959275f88645cad06be78", default-features = false }
+seforim_engine = { package = "seforim-engine", git = "https://github.com/Otzaria/SeforimSearchEngine", rev = "217e8466d001a69202eebf4f2e0178e06597009c", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

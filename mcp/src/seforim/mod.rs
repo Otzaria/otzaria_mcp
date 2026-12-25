@@ -740,6 +740,7 @@ fn open_read_only(dir: &Path) -> Result<LineIndex> {
     let flags = OpenFlags {
         read_only: true,
         no_merge: true,
+        warm: false,
     };
     match LineIndex::open_ex(dir, flags) {
         Ok(index) => Ok(index),
