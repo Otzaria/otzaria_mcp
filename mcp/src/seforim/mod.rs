@@ -39,7 +39,7 @@ use crate::search::{parse_grouping, parse_order, IndexInfo, SearchRequest, UNKNO
 use catalog::{is_user, Catalog, UserDocs};
 use lexicons::Lexicons;
 
-const ENGINE_VERSION: &str = "seforim-engine 0.3.1";
+const ENGINE_VERSION: &str = "seforim-engine 0.3.2";
 
 /// The longest search: an MCP client commonly waits a minute, and until a search ends no
 /// other one runs and the app cannot replace the index.
