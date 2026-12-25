@@ -122,23 +122,29 @@ impl Catalog {
     }
 
     /// The books under `facets`: any of the paths within a dimension, all dimensions
-    /// together. `None`: no filter.
+    /// together. The path of a user document selects it alone. `None`: no filter.
     pub(super) fn filter(&self, facets: &[String], user: &UserDocs) -> Option<Vec<u64>> {
         if facets.is_empty() {
             return None;
         }
-        let mut groups: HashMap<&str, Vec<Vec<&str>>> = HashMap::new();
+        let documents: HashSet<&String> = user.docs.values().flat_map(|d| &d.facets).collect();
+        let mut groups: HashMap<&str, Vec<_>> = HashMap::new();
         for facet in facets {
             let path = segments(facet);
             let root = path.first().copied().unwrap_or_default();
             let group = if DIMENSIONS.contains(&root) { root } else { "" };
-            groups.entry(group).or_default().push(path);
+            // Compared whole: `a//b` and `a/b` have the same segments.
+            let document = documents.get(facet).copied();
+            groups.entry(group).or_default().push((document, path));
         }
         let passes = |book: &[String]| {
             groups.values().all(|paths| {
                 book.iter().any(|facet| {
-                    let facet = segments(facet);
-                    paths.iter().any(|path| facet.starts_with(path))
+                    let parts = segments(facet);
+                    paths.iter().any(|(document, path)| match document {
+                        Some(document) => *document == facet,
+                        None => parts.starts_with(path),
+                    })
                 })
             })
         };
@@ -188,7 +194,16 @@ impl Catalog {
 }
 
 fn segments(facet: &str) -> Vec<&str> {
-    facet.split('/').filter(|s| !s.is_empty()).collect()
+    // `\` parts a Windows path; in any other name it is a character like the rest.
+    let key = facet
+        .strip_prefix('/')
+        .and_then(|facet| facet.strip_prefix(USER_BOOKS)?.strip_prefix('/'));
+    let windows = key
+        .is_some_and(|key| key.starts_with(r"\\") || matches!(key.get(1..3), Some(r":\" | ":/")));
+    facet
+        .split(|c| c == '/' || (windows && c == '\\'))
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 /// Every category's facet path (`/תנ״ך/תורה`).

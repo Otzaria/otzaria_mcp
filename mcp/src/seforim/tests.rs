@@ -828,6 +828,55 @@ fn a_personal_document_goes_by_the_path_the_app_has() {
 }
 
 #[test]
+fn a_document_s_own_path_selects_it_alone_and_a_folder_all_under_it() {
+    // (the key as the app stores it, the app's own)
+    let documents = [
+        ("ext:source/a/%2Fb", "ext:source/a//b"),
+        ("ext:source/a/b", "ext:source/a/b"),
+        ("ext:source/a/b%2F", "ext:source/a/b/"),
+        ("ext:source/a/b/c", "ext:source/a/b/c"),
+        ("%2FUsers/x/a.pdf", "/Users/x/a.pdf"),
+        ("Users/x/a.pdf", "Users/x/a.pdf"),
+        ("%2FUsers/x/a%5Cb.pdf", r"/Users/x/a\b.pdf"),
+        ("C:%5Cספרים%5Cא.pdf", r"C:\ספרים\א.pdf"),
+        ("C:%5Cספרים%5Cעוד%5Cב.pdf", r"C:\ספרים\עוד\ב.pdf"),
+        ("C:%5Cספרים אחרים%5Cג.pdf", r"C:\ספרים אחרים\ג.pdf"),
+        ("%5C%5Cserver%5Cshare%5Cb.pdf", r"\\server\share\b.pdf"),
+    ];
+    let library = Library::new();
+    library.build_user_index(&documents.map(|(stored, _)| {
+        let lines: &[(&str, u64)] = &[("מילהאישית", 0)];
+        (stored, true, lines)
+    }));
+    let search = library.open();
+    let found = |path: &str| -> Vec<String> {
+        let facet = format!("/ספרים אישיים/{path}");
+        let req = request("מילהאישית", |r| r.facets = vec![facet]);
+        let hits = search.search(&req).unwrap().hits.into_iter();
+        hits.map(|hit| hit.file_path).collect()
+    };
+    for (_, key) in documents {
+        assert_eq!(found(key), [key]);
+    }
+    let keys = documents.map(|(_, key)| key);
+    for (folder, under) in [
+        ("ext:source/a", &keys[..4]),
+        ("ext:source/a/", &keys[..4]),
+        ("Users/x", &keys[4..7]),
+        ("/Users/x/", &keys[4..7]),
+        ("/Users/x/a", &keys[..0]),
+        ("C:", &keys[7..10]),
+        (r"C:\ספרים", &keys[7..9]),
+        (r"C:\ספרים\", &keys[7..9]),
+        ("C:/ספרים/עוד", &keys[8..9]),
+        (r"\\server\share", &keys[10..]),
+        ("", &keys[..]),
+    ] {
+        assert_eq!(found(folder), under, "{folder}");
+    }
+}
+
+#[test]
 fn fuzzy_search_adds_the_dictionary_forms() {
     let library = Library::new();
     let lexical = library.root.path().join("books/lexical.db");
