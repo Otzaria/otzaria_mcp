@@ -66,7 +66,7 @@ const LIBRARY: &str = "
     CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY NOT NULL, level INTEGER NOT NULL);
     INSERT INTO book_protection VALUES (6, 1);";
 
-/// (key, whether its text is kept, its lines as (text, locator)).
+/// (key as the app stores it, whether its text is kept, its lines as (text, locator)).
 type UserDocument<'a> = (&'a str, bool, &'a [(&'a str, u64)]);
 
 struct Library {
@@ -719,7 +719,7 @@ fn personal_books_and_pdfs_are_searched_beside_the_library() {
             ],
         ),
         (
-            "Users/x/ספרים/קובץ.pdf",
+            "%2FUsers/x/ספרים/קובץ.pdf",
             true,
             &[("עמוד ראשון", 0), ("שבת בעמוד השלישי", 2)],
         ),
@@ -762,8 +762,7 @@ fn personal_books_and_pdfs_are_searched_beside_the_library() {
         (&SearchHitSource::Pdf, "קובץ", Some(3))
     );
     assert_eq!(pdf.reference, "קובץ, עמוד 3");
-    let root = if cfg!(windows) { "" } else { "/" };
-    assert_eq!(pdf.file_path, format!("{root}Users/x/ספרים/קובץ.pdf"));
+    assert_eq!(pdf.file_path, "/Users/x/ספרים/קובץ.pdf");
     assert_eq!(pdf.snippet, "עמוד ראשון «שבת» בעמוד השלישי");
     assert_eq!(
         (attached.library.as_deref(), attached.text_status),
@@ -779,6 +778,53 @@ fn personal_books_and_pdfs_are_searched_beside_the_library() {
     assert!(counts
         .iter()
         .any(|c| (c.path.as_str(), c.count) == ("/ספרים אישיים", 3)));
+}
+
+#[test]
+fn a_personal_document_goes_by_the_path_the_app_has() {
+    // (the key as the app stores it, the app's own, title)
+    let documents = [
+        (
+            "%2FUsers/x/real%25name.pdf",
+            "/Users/x/real%name.pdf",
+            "real%name",
+        ),
+        (
+            "%2FUsers/x/ספרים/קובץ אישי.pdf",
+            "/Users/x/ספרים/קובץ אישי.pdf",
+            "קובץ אישי",
+        ),
+        (
+            "C:%5Cספרים%5Cא 100%2525.pdf",
+            r"C:\ספרים\א 100%25.pdf",
+            "א 100%25",
+        ),
+        ("%5C%5Cserver%5Cshare%5Cb.pdf", r"\\server\share\b.pdf", "b"),
+    ];
+    let library = Library::new();
+    library.build_user_index(&documents.map(|(stored, ..)| {
+        let lines: &[(&str, u64)] = &[("מילהאישית", 0)];
+        (stored, true, lines)
+    }));
+    let search = library.open();
+    let found = |facets: Vec<String>| -> Vec<(String, String)> {
+        let req = request("מילהאישית", |r| r.facets = facets);
+        let hits = search.search(&req).unwrap().hits.into_iter();
+        hits.map(|hit| (hit.file_path, hit.title)).collect()
+    };
+    let known = documents.map(|(_, key, title)| (key.to_string(), title.to_string()));
+    assert_eq!(found(Vec::new()), known);
+
+    // the same path in the counts, and it finds the document again as a filter
+    let counts = search.count_by_book(&request("מילהאישית", |_| {})).unwrap();
+    assert_eq!(counts.len(), known.len());
+    for document in known {
+        assert_eq!(counts.get(&document.0), Some(&1), "{document:?}");
+        assert_eq!(
+            found(vec![format!("/ספרים אישיים/{}", document.0)]),
+            [document]
+        );
+    }
 }
 
 #[test]

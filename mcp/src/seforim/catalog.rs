@@ -98,7 +98,7 @@ impl Catalog {
         {
             return title.clone();
         }
-        let name = key.rsplit('/').next().unwrap_or(key);
+        let name = key.rsplit(['/', '\\']).next().unwrap_or(key);
         match name.rsplit_once('.') {
             Some((stem, _)) if !stem.is_empty() && is_path(key) => stem.to_string(),
             _ => name.to_string(),
@@ -336,7 +336,8 @@ pub(super) fn is_user(id: u64) -> bool {
 }
 
 pub(super) struct UserDoc {
-    /// The document's path, or `uid:<n>` / `db:<slug>:<n>` / `ext:<…>`.
+    /// The app's key of the document, as search results give it: its path, or
+    /// `uid:<n>` / `db:<slug>:<n>` / `ext:<…>`.
     pub(super) key: String,
     book_id: u64,
     facets: Vec<String>,
@@ -355,20 +356,19 @@ impl UserDoc {
     pub(super) fn lines(&self) -> u64 {
         self.lines
     }
-
-    /// The document's key as search results give it: the index keeps a path without the
-    /// `/` it starts with.
-    pub(super) fn file_path(&self) -> String {
-        let root = if cfg!(not(windows)) && is_path(&self.key) {
-            "/"
-        } else {
-            ""
-        };
-        format!("{root}{}", self.key)
-    }
 }
 
-/// Whether a document's key is a path (on Windows, `C:/…`).
+/// The app's key of a stored one, as its `appUserKey` reads it: `%`, `\` and the `/`s the
+/// index would drop are stored escaped.
+fn app_key(stored: &str) -> String {
+    let key = stored.strip_prefix('/').unwrap_or(stored);
+    // `%25` last: a `%` it gives starts no other escape.
+    key.replace("%2F", "/")
+        .replace("%5C", "\\")
+        .replace("%25", "%")
+}
+
+/// Whether a document's key is a path.
 fn is_path(key: &str) -> bool {
     !["uid:", "db:", "ext:"].iter().any(|s| key.starts_with(s))
 }
@@ -405,7 +405,8 @@ impl UserDocs {
         }
         let registry: Registry =
             serde_json::from_str(payload).context("the user index's documents registry")?;
-        let docs = registry.docs.into_iter().map(|(key, entry)| {
+        let docs = registry.docs.into_iter().map(|(stored, entry)| {
+            let key = app_key(&stored);
             let doc = UserDoc {
                 book_id: BASE + entry.no,
                 facets: vec![format!("/{USER_BOOKS}/{key}")],
@@ -472,6 +473,27 @@ mod tests {
                 tier,
                 "{category} {title}"
             );
+        }
+    }
+
+    #[test]
+    fn stored_keys_are_read_as_the_app_reads_them() {
+        for (stored, key) in [
+            ("%2FUsers/x/real%25name.pdf", "/Users/x/real%name.pdf"),
+            ("C:%5Cספרים%5Ca 100%2525.pdf", r"C:\ספרים\a 100%25.pdf"),
+            ("C:/ספרים/a.pdf", "C:/ספרים/a.pdf"),
+            ("%5C%5Cserver%5Cshare%5Cb.pdf", r"\\server\share\b.pdf"),
+            ("a/%2Fb%2F", "a//b/"),
+            ("%252F", "%2F"),
+            ("uid:7", "uid:7"),
+            ("db:slug:3", "db:slug:3"),
+            ("ext:https:/%2Fsite/%2Fx", "ext:https://site//x"),
+            ("כותרת|/מדף|txt|C:%5Ca.txt", r"כותרת|/מדף|txt|C:\a.txt"),
+            // the app writes no other escape, and leaves what is not one
+            ("/%2FUsers/a.pdf", "/Users/a.pdf"),
+            ("%2f %5c %41 %2 %", "%2f %5c %41 %2 %"),
+        ] {
+            assert_eq!(app_key(stored), key);
         }
     }
 

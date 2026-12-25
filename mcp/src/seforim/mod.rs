@@ -436,7 +436,7 @@ impl Index {
         if let Some(at) = open.docs.line(hit.line_id) {
             place.title = self.catalog.user_title(&at.doc.key);
             place.is_pdf = at.doc.is_pdf();
-            place.file_path = at.doc.file_path();
+            place.file_path = at.doc.key.clone();
             if place.is_pdf {
                 place.segment = at.locator;
                 place.reference = format!("{}, עמוד {}", place.title, at.locator + 1);
