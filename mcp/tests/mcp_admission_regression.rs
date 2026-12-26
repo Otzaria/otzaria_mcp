@@ -63,6 +63,7 @@ fn library(path: std::path::PathBuf) -> std::sync::Arc<Library> {
         index: None,
         lexical_db: None,
         dictionaries_dir: None,
+        dictionaries_named: false,
         snapshot: false,
     })
     .unwrap()
@@ -313,6 +314,7 @@ async fn mcp_responses_track_wal_metadata_without_reloading() {
             index: None,
             lexical_db: None,
             dictionaries_dir: None,
+            dictionaries_named: false,
             snapshot: false
         })
     );
@@ -637,6 +639,7 @@ async fn full_text_search_withholds_snippets_of_protected_books() {
         index: Some(index),
         lexical_db: None,
         dictionaries_dir: None,
+        dictionaries_named: false,
         snapshot: false,
     })
     .unwrap();

@@ -21,11 +21,15 @@ zstd = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
+regex = "1"
 schemars = "1.0"
 rmcp = { version = "2.2.0", features = ["transport-io", "schemars"] }
 # Rust-only adapter to the canonical app engine: no Flutter/ONNX runtime and no
 # copied search source. The reviewed Git revision and Cargo.lock pin updates.
-search_engine = { package = "otzaria-search-core", git = "https://github.com/Otzaria/otzaria_search_engine", rev = "4bb3d8e7d11499861ce0655c88841eb23e0f1649" }
+search_engine = { package = "otzaria-search-core", git = "https://github.com/Otzaria/otzaria_search_engine", rev = "e5b040a56797a9ad8b0091516ec706b45adcc163" }
+# The engine of the app's new index (`<index>/library`), as a plain Rust crate: no C ABI
+# library to ship, and neither ONNX nor FAISS is compiled.
+seforim_engine = { package = "seforim-engine", git = "https://github.com/Otzaria/SeforimSearchEngine", rev = "0187ca924705fb9d9262b84fd5dee8f212f76c85", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

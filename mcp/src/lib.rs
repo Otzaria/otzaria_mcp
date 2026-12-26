@@ -4,6 +4,7 @@
 
 pub mod admission;
 pub mod db;
+mod dictionaries;
 pub mod idle;
 pub mod links;
 pub mod paths;
@@ -11,6 +12,7 @@ pub mod refkey;
 pub mod refs;
 pub mod reload;
 pub mod search;
+mod seforim;
 pub mod server;
 pub mod text;
 pub mod toc_search;

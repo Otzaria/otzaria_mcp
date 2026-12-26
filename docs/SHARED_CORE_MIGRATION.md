@@ -51,7 +51,7 @@ revision without its FST patch is not a supported update procedure.
 
 ## Index and identifier contract
 
-Current canonical code opens schemas 10 and 11 after checking the exact stored
+Current canonical code (7.6.2) opens schemas 10 to 12 after checking the exact stored
 Tantivy schema for the declared version. Index schemas 7–9 require an application
 rebuild; a newer schema requires an engine update. The package version alone is
 not a compatibility check: both schema-10 and schema-11 engine revisions are
