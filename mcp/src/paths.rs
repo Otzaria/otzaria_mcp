@@ -20,8 +20,10 @@
 //!   * library dir itself: `<root>/seforim.db` + `<root>/index` (adjacent)
 //!
 //! `lexical.db` sits next to `seforim.db` (as in the app). The advanced-search
-//! dictionaries (`dictionary.json`, `Acronyms.json`) are materialised by the app under
-//! `<data root>/dictionaries`.
+//! dictionaries (`dictionary.json`, `search_acronyms.json` / `Acronyms.json`) are
+//! read from the folder named by 1 or 2; with an index of the previous engine also from
+//! `<data root>/dictionaries`, where the app wrote them up to 0.9.98.3; else from the
+//! copies built in.
 
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
@@ -45,8 +47,10 @@ pub struct Paths {
     pub db: PathBuf,
     pub index: Option<PathBuf>,
     pub lexical_db: Option<PathBuf>,
-    /// Folder holding `dictionary.json` / `Acronyms.json` (advanced-search lexicons).
+    /// Folder holding `dictionary.json` / `search_acronyms.json` (advanced-search lexicons).
     pub dictionaries_dir: Option<PathBuf>,
+    /// The user named that folder: it was not found beside the library.
+    pub dictionaries_named: bool,
     pub snapshot: bool,
 }
 
@@ -107,13 +111,14 @@ impl PathArgs {
                 })?
         };
 
-        // --- Tantivy index dir (optional; a Tantivy index has a meta.json) ---
+        // --- Tantivy index dir (optional) ---
         // An explicit --index that isn't a real index is a hard error; an
         // auto-detected miss is simply "no index" (index-backed tools disabled).
         let index = if let Some(p) = self.index {
-            if !p.join("meta.json").is_file() {
+            if !is_index_dir(&p) {
                 bail!(
-                    "--index/OTZARIA_INDEX is not a Tantivy index (no meta.json): {}",
+                    "--index/OTZARIA_INDEX is not a Tantivy index (no meta.json or \
+                     library/meta.json): {}",
                     p.display()
                 );
             }
@@ -150,6 +155,7 @@ impl PathArgs {
         });
 
         // --- advanced-search dictionaries (optional) ---
+        let dictionaries_named = self.dictionaries_dir.is_some();
         let dictionaries_dir = self.dictionaries_dir.or_else(|| {
             let mut candidates: Vec<PathBuf> = Vec::new();
             if let Some(d) = dd {
@@ -164,9 +170,11 @@ impl PathArgs {
             for r in roots {
                 candidates.push(r.join("dictionaries"));
             }
-            candidates
-                .into_iter()
-                .find(|p| p.join("dictionary.json").is_file() || p.join("Acronyms.json").is_file())
+            candidates.into_iter().find(|p| {
+                ["dictionary.json", "search_acronyms.json", "Acronyms.json"]
+                    .iter()
+                    .any(|name| p.join(name).is_file())
+            })
         });
 
         Ok(Paths {
@@ -174,6 +182,7 @@ impl PathArgs {
             index,
             lexical_db,
             dictionaries_dir,
+            dictionaries_named,
             snapshot: self.snapshot,
         })
     }
@@ -199,12 +208,14 @@ fn first_file(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|p| p.is_file()).cloned()
 }
 
-/// A directory that looks like a Tantivy index (has a `meta.json`).
+/// The app's index folder: `library/` in it holds the index of its current engine, or the
+/// folder is itself an index of the previous one.
+fn is_index_dir(dir: &Path) -> bool {
+    crate::seforim::is_index(dir) || dir.join("meta.json").is_file()
+}
+
 fn first_index_dir(candidates: &[PathBuf]) -> Option<PathBuf> {
-    candidates
-        .iter()
-        .find(|p| p.is_dir() && p.join("meta.json").is_file())
-        .cloned()
+    candidates.iter().find(|p| is_index_dir(p)).cloned()
 }
 
 fn display_list(paths: &[PathBuf]) -> String {
@@ -269,7 +280,11 @@ mod tests {
         std::fs::create_dir_all(root.join("index")).unwrap();
         std::fs::write(root.join("index").join("meta.json"), b"{}").unwrap();
         std::fs::create_dir_all(root.join("dictionaries")).unwrap();
-        std::fs::write(root.join("dictionaries").join("Acronyms.json"), b"{}").unwrap();
+        std::fs::write(
+            root.join("dictionaries").join("search_acronyms.json"),
+            b"{}",
+        )
+        .unwrap();
 
         let paths = PathArgs {
             data_dir: Some(root.to_path_buf()),
