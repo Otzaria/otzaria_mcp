@@ -114,6 +114,9 @@ pub struct LinkRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub he_ref_end: Option<String>,
     pub snippet: String,
+    /// The linked book is publisher-protected (`book_protection`): its text is withheld.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_restricted: bool,
     /// 0 = none, 1 = inferred from the title ("X on Y"), 2 = declared by Sefaria.
     pub base_provenance: i64,
     /// Word-level anchors in the queried line (visible-char offsets), when stored.
@@ -455,6 +458,7 @@ impl Db {
         let raw: Vec<RawLink> = raw.into_iter().filter(|r| seen.insert(r.link_id)).collect();
         let ids: Vec<i64> = raw.iter().map(|r| r.other_line_id).collect();
         let texts = self.texts_by_line_id(inner, &ids)?;
+        let protected = self.protected_among(inner, raw.iter().map(|r| r.book_id))?;
         let link_ids: Vec<i64> = raw.iter().map(|r| r.link_id).collect();
         let anchors = self.anchors_of(inner, &link_ids)?;
         let (this_side, other_side) = if outgoing { (0, 1) } else { (1, 0) };
@@ -493,6 +497,7 @@ impl Db {
                         .get(&r.other_line_id)
                         .map(|t| text::snippet(t, snippet_chars))
                         .unwrap_or_default(),
+                    text_restricted: protected.contains(&r.book_id),
                     base_provenance: r.provenance,
                     anchors: own,
                     linked_anchors: anchors
@@ -644,6 +649,7 @@ impl Db {
                 target_line_end_index: l.line_end_index,
                 target_ref: l.he_ref,
                 text,
+                text_restricted: l.text_restricted,
                 anchors: l.anchors,
             });
         }
@@ -823,6 +829,8 @@ impl Db {
     /// (or, for a point anchor, the text around the marker) and the link's other side.
     pub fn get_line_anchors(&self, book_id: i64, line_index: i64) -> Result<Option<LineAnchors>> {
         let mut inner = self.lock()?;
+        // The result carries the line's text.
+        self.ensure_text_available(&inner, book_id)?;
         // Stored anchors exclude the bodies removed into line_note. Keep both the
         // reported text and its offsets in that original coordinate system.
         let lines = self.raw_lines_in_range(&mut inner, book_id, line_index, line_index)?;
@@ -937,6 +945,9 @@ pub struct CommentaryItem {
     pub target_line_end_index: Option<i64>,
     pub target_ref: Option<String>,
     pub text: String,
+    /// The commentary is publisher-protected (`book_protection`): `text` is withheld.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_restricted: bool,
     /// Where in the base line the comment is anchored (visible-char offsets).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<AnchorSpan>,

@@ -25,4 +25,10 @@ mod fixture_tests;
 mod schema7_tests;
 
 #[cfg(test)]
+mod schema8_tests;
+
+#[cfg(test)]
+mod protection_tests;
+
+#[cfg(test)]
 mod current_notes_tests;
