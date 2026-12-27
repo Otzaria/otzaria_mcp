@@ -1032,12 +1032,12 @@ dependencies = [
 [[package]]
 name = "line-keys"
 version = "0.1.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "crc32fast",
  "log",
  "memmap2",
- "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
+ "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
  "sha2",
 ]
 
@@ -1232,22 +1232,6 @@ dependencies = [
 [[package]]
 name = "otzaria-semantic-search"
 version = "0.1.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
-dependencies = [
- "crc32fast",
- "libc",
- "log",
- "memmap2",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "unicode-normalization",
-]
-
-[[package]]
-name = "otzaria-semantic-search"
-version = "0.1.0"
 source = "git+https://github.com/Otzaria/otzaria-semantic-search?rev=05693cf9276e15c9bf670f7041004fd894b48408#05693cf9276e15c9bf670f7041004fd894b48408"
 dependencies = [
  "crc32fast",
@@ -1261,9 +1245,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "otzaria-semantic-search"
+version = "0.1.0"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
+dependencies = [
+ "crc32fast",
+ "libc",
+ "log",
+ "memmap2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "ownedbytes"
 version = "0.9.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
 dependencies = [
  "stable_deref_trait",
 ]
@@ -1271,7 +1271,7 @@ dependencies = [
 [[package]]
 name = "ownedbytes"
 version = "0.9.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "stable_deref_trait",
 ]
@@ -1676,14 +1676,14 @@ dependencies = [
 
 [[package]]
 name = "seforim-engine"
-version = "0.3.2"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+version = "0.3.4"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "fs4",
  "levenshtein_automata",
  "libc",
  "memmap2",
- "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
+ "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
  "percent-encoding",
  "rayon",
  "regex",
@@ -1695,7 +1695,7 @@ dependencies = [
  "seforim-text",
  "serde",
  "serde_json",
- "tantivy 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
+ "tantivy 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
  "tantivy-fst",
  "url",
  "winapi",
@@ -1705,12 +1705,12 @@ dependencies = [
 [[package]]
 name = "seforim-semantic"
 version = "0.1.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "line-keys",
  "log",
  "lru 0.16.4",
- "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
+ "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
  "rustls",
  "seforim-text",
  "serde",
@@ -1725,7 +1725,7 @@ dependencies = [
 [[package]]
 name = "seforim-text"
 version = "0.1.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "once_cell",
  "regex",
@@ -1898,61 +1898,6 @@ dependencies = [
 [[package]]
 name = "tantivy"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
-dependencies = [
- "aho-corasick",
- "arc-swap",
- "base64 0.23.1",
- "bitpacking",
- "bon",
- "byteorder",
- "census",
- "crc32fast",
- "crossbeam-channel",
- "datasketches",
- "downcast-rs",
- "fastdivide",
- "fnv",
- "frostem",
- "fs4",
- "htmlescape",
- "itertools",
- "levenshtein_automata",
- "libc",
- "log",
- "lru 0.18.5",
- "lz4_flex",
- "measure_time",
- "memmap2",
- "once_cell",
- "oneshot",
- "rayon",
- "regex",
- "rustc-hash",
- "serde",
- "serde-tuple-vec-map",
- "serde_json",
- "sketches-ddsketch",
- "smallvec",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-columnar 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-fst",
- "tantivy-query-grammar 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-stacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-tokenizer-api 0.7.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tempfile",
- "thiserror",
- "time",
- "typetag",
- "unwrap-infallible",
- "uuid",
- "winapi",
-]
-
-[[package]]
-name = "tantivy"
-version = "0.27.0"
 source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
 dependencies = [
  "aho-corasick",
@@ -2005,11 +1950,58 @@ dependencies = [
 ]
 
 [[package]]
-name = "tantivy-bitpacker"
+name = "tantivy"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
+ "aho-corasick",
+ "arc-swap",
+ "base64 0.23.1",
  "bitpacking",
+ "bon",
+ "byteorder",
+ "census",
+ "crc32fast",
+ "crossbeam-channel",
+ "datasketches",
+ "downcast-rs",
+ "fastdivide",
+ "fnv",
+ "frostem",
+ "fs4",
+ "htmlescape",
+ "itertools",
+ "levenshtein_automata",
+ "libc",
+ "log",
+ "lru 0.18.5",
+ "lz4_flex",
+ "measure_time",
+ "memmap2",
+ "once_cell",
+ "oneshot",
+ "rayon",
+ "regex",
+ "rustc-hash",
+ "serde",
+ "serde-tuple-vec-map",
+ "serde_json",
+ "sketches-ddsketch",
+ "smallvec",
+ "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-columnar 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-fst",
+ "tantivy-query-grammar 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-stacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-tokenizer-api 0.7.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tempfile",
+ "thiserror",
+ "time",
+ "typetag",
+ "unwrap-infallible",
+ "uuid",
+ "winapi",
 ]
 
 [[package]]
@@ -2021,19 +2013,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "tantivy-columnar"
+name = "tantivy-bitpacker"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
- "downcast-rs",
- "fastdivide",
- "itertools",
- "rand",
- "serde",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-sstable 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-stacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
+ "bitpacking",
 ]
 
 [[package]]
@@ -2053,15 +2037,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "tantivy-common"
+name = "tantivy-columnar"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
- "async-trait",
- "byteorder",
- "ownedbytes 0.9.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
+ "downcast-rs",
+ "fastdivide",
+ "itertools",
+ "rand",
  "serde",
- "time",
+ "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-sstable 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-stacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
 ]
 
 [[package]]
@@ -2072,6 +2060,18 @@ dependencies = [
  "async-trait",
  "byteorder",
  "ownedbytes 0.9.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
+ "serde",
+ "time",
+]
+
+[[package]]
+name = "tantivy-common"
+version = "0.27.0"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
+dependencies = [
+ "async-trait",
+ "byteorder",
+ "ownedbytes 0.9.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
  "serde",
  "time",
 ]
@@ -2089,7 +2089,7 @@ dependencies = [
 [[package]]
 name = "tantivy-query-grammar"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
 dependencies = [
  "fnv",
  "nom",
@@ -2101,26 +2101,13 @@ dependencies = [
 [[package]]
 name = "tantivy-query-grammar"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "fnv",
  "nom",
  "ordered-float",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "tantivy-sstable"
-version = "0.27.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
-dependencies = [
- "futures-util",
- "itertools",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
- "tantivy-fst",
- "zstd 0.14.3",
 ]
 
 [[package]]
@@ -2137,12 +2124,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "tantivy-stacker"
+name = "tantivy-sstable"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
- "murmurhash32",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85)",
+ "futures-util",
+ "itertools",
+ "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-fst",
+ "zstd 0.14.3",
 ]
 
 [[package]]
@@ -2155,11 +2146,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "tantivy-tokenizer-api"
-version = "0.7.0"
-source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=0187ca924705fb9d9262b84fd5dee8f212f76c85#0187ca924705fb9d9262b84fd5dee8f212f76c85"
+name = "tantivy-stacker"
+version = "0.27.0"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
- "serde",
+ "murmurhash32",
+ "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
 ]
 
 [[package]]
@@ -2171,13 +2163,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tantivy-tokenizer-api"
+version = "0.7.0"
+source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
