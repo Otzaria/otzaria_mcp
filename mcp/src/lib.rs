@@ -6,6 +6,7 @@ pub mod admission;
 pub mod db;
 mod dictionaries;
 pub mod idle;
+mod inline_notes;
 pub mod links;
 pub mod paths;
 pub mod refkey;

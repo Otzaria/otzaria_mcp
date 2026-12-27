@@ -2,9 +2,3 @@
 members = ["mcp"]
 default-members = ["mcp"]
 resolver = "2"
-
-# Cargo applies patches only at the workspace root. The FST patch and core
-# dependency must use the same reviewed canonical engine revision.
-[patch.crates-io]
-tantivy-fst = { git = "https://github.com/Otzaria/otzaria_search_engine", rev = "e5b040a56797a9ad8b0091516ec706b45adcc163" }
-tantivy = { git = "https://github.com/Otzaria/tantivy", rev = "08766af6c9bcc07e380d9e369e0489d3ef6b71d2" }

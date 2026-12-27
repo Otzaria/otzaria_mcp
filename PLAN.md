@@ -9,6 +9,10 @@
 > `library_info`, `lookup_title`, `list_commentators`, `get_line_anchors`,
 > `search_facet_counts`. פירוט: [CHANGELOG.md](CHANGELOG.md), [README.md](README.md).
 > חיפוש סמנטי — עבודה עתידית (feature אופציונלי; ראו CHANGELOG).
+>
+> **מאז הוחלף מנוע החיפוש** ב-[SeforimSearchEngine](https://github.com/Otzaria/SeforimSearchEngine).
+> המאגר, ה-crate ומבנה האינדקס שלמטה הם של המנוע הישן, שאינו בשימוש עוד; התלות של היום
+> מתוארת ב-[docs/SHARED_CORE_MIGRATION.md](docs/SHARED_CORE_MIGRATION.md).
 
 ## Context (למה)
 המשתמש רוצה שרת MCP שחושף את ספריית אוצריא ל-AI, במתכונת דומה ל-`zayit-mcp`
@@ -57,9 +61,8 @@
 
 ## ארכיטקטורה
 - **שפה: Rust.** בינארי **עצמאי לכל פלטפורמה** (לא בהכרח static-linking מלא ב-macOS/Windows).
-- **חיפוש טקסט מלא:** תלות ב-crate `search_engine` (git submodule מוצמד ל-commit).
-  קריאה ישירה של `search_and_count_{exact,advanced,fuzzy}` + `get_document_by_id`;
-  בלי variants של stream (מנעים `StreamSink` של FRB).
+- **חיפוש טקסט מלא:** תלות ב-crate `seforim-engine` מ-`Otzaria/SeforimSearchEngine`, מוצמדת
+  ל-commit ובלי תכונות ברירת המחדל (ONNX, FAISS). הקריאה באינדקס ב-`mcp/src/seforim/`.
 - **ספרייה מובנית:** `rusqlite` (feature `bundled`) מעל `seforim.db`, פתיחה **read-only**
   ב-`SQLITE_OPEN_READ_ONLY` כברירת-מחדל (מכבד WAL — אם אוצריא כותבת/טרם checkpoint נקבל state עקבי).
   `immutable=1` **רק** מאחורי דגל מפורש `--snapshot` (מצב snapshot סגור; מתעלם מ-WAL ולכן לא ברירת-מחדל).
@@ -114,13 +117,9 @@
 
 ## מבנה הריפו
 
-`mcp` הוא מתאם הפרוטוקול ותלוי ב־`otzaria-search-core` מהמאגר הקנוני,
-עם קומיט Git מדויק ו־lockfile. עץ המנוע המועתק הוסר. אותו מקור Rust נבנה
-עם מתאם FRB עבור Flutter, וללא runtime של FRB עבור השרת.
-
-ה־`[patch.crates-io]` בשורש נדרש כי Cargo מתעלם מ־patch בתלות.
-`tantivy-fst` מוצמד לאותו קומיט של הליבה, ו־Tantivy ל־fork המדויק שלה.
-ראו [מדריך המעבר, התאימות וסדר המיזוג](docs/SHARED_CORE_MIGRATION.md).
+`mcp` הוא מתאם הפרוטוקול, ותלוי ב-`seforim-engine` מהמאגר `Otzaria/SeforimSearchEngine`
+עם קומיט Git מדויק ו־lockfile. אין במאגר הזה עותק של קוד המנוע.
+ראו [התלות במנוע החיפוש](docs/SHARED_CORE_MIGRATION.md).
 
 ---
 
@@ -139,7 +138,7 @@
 לרשת, והגבלת CORS/Origin מפורשת.
 
 ## בנייה והפצה
-`git clone --recursive` → `cargo build --release` → `target/release/otzaria-mcp`
+`git clone` → `cargo build --locked --release` → `target/release/otzaria-mcp`
 (קומפילציה ראשונה כבדה — tantivy). הפצה: בינארי עצמאי פר-OS; המשתמש לא צריך Rust/את הריפו.
 `run-stdio.sh` ו-`claude_desktop_config.json` מצביעים על הבינארי; נתיבי-נתונים דרך דגלים/env/data-dir.
 

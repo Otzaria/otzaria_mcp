@@ -1,11 +1,13 @@
 # Shared-core migration validation — 2026-11-07
 
+> A record of the move to the previous search engine, which the server no longer uses.
+
 The reconstructed MCP migration passes the full local MCP suite against the
 published canonical core at `4761356749815d283ede41ef956c64b3dbffe048`. It retains
 the merged admission fixes, removes the copied engine, and preserves the tested
 search responses. This report separates new evidence from the earlier session's
 unavailable migration checkout. The design and merge order are in
-[SHARED_CORE_MIGRATION.md](SHARED_CORE_MIGRATION.md).
+[SHARED_CORE_MIGRATION.md](https://github.com/Otzaria/otzaria_mcp/blob/17f6a4a/docs/SHARED_CORE_MIGRATION.md).
 
 ## Provenance
 
@@ -54,7 +56,7 @@ The earlier migration commit was not recovered from the unavailable workspace.
 Its claimed local results are not treated as evidence for this implementation.
 The independently generated schema-10 index was recovered unchanged from the
 preserved core Git tree and is explicitly identified in its
-[fixture README](../mcp/tests/fixtures/canonical-7.0.1/README.md).
+[fixture README](https://github.com/Otzaria/otzaria_mcp/blob/17f6a4a/mcp/tests/fixtures/canonical-7.0.1/README.md).
 
 ## Correctness and concurrency
 

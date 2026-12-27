@@ -6,28 +6,18 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::Connection;
-use seforim_engine::index::schema::SchemaSpec;
 use seforim_engine::{ExtraValue, LineDoc, LineIndex};
 
 use crate::fixture_tests::fixture_db_with;
 use crate::search::{Mode, Search, SearchHit, SearchHitSource, SearchRequest, SearchResponse};
 
-/// `schema_spec.json` of an index the app wrote, without its closing part.
-const FIELDS: &str = r#"
-  {"name":"line_id","type":"u64","indexed":true,"fast":true,"stored":false,"positions":false},
-  {"name":"position","type":"u64","indexed":false,"fast":true,"stored":false,"positions":false},
-  {"name":"book_id","type":"u64","indexed":false,"fast":true,"stored":false,"positions":false},
-  {"name":"text","type":"text","indexed":true,"fast":false,"stored":false,"positions":true,"tokenizer":"hebrew_marked_parts"},
-  {"name":"marked","type":"u64","indexed":true,"fast":false,"stored":false,"positions":false},
-  {"name":"line_first","type":"u64","indexed":false,"fast":true,"stored":false,"positions":false},
-  {"name":"line_last","type":"u64","indexed":false,"fast":true,"stored":false,"positions":false},
-  {"name":"line_flags","type":"u64","indexed":false,"fast":true,"stored":false,"positions":false},
-  {"name":"section_id","type":"u64","indexed":false,"fast":true,"stored":false,"positions":false}"#;
+#[path = "../../tests/support/index.rs"]
+mod index;
+use index::spec;
+
 const USER_FIELDS: &str = r#",
   {"name":"doc_text","type":"text","indexed":false,"fast":false,"stored":true,"positions":false},
   {"name":"path","type":"facet","indexed":true,"fast":false,"stored":false,"positions":false}"#;
-const ROLES: &str = r#"{"key":"line_id","sort":"position","group":"book_id","scope":"section_id",
-  "flags":"line_flags","text":"text","marked":"marked","first_word":"line_first","last_word":"line_last"}"#;
 
 const USER_BASE: u64 = 1 << 62;
 
@@ -73,13 +63,6 @@ struct Library {
     root: tempfile::TempDir,
 }
 
-fn spec(extra: &str) -> SchemaSpec {
-    SchemaSpec::from_json(&format!(
-        r#"{{"fields":[{FIELDS}{extra}],"roles":{ROLES}}}"#
-    ))
-    .unwrap()
-}
-
 impl Library {
     fn new() -> Library {
         Library::with(LIBRARY)
@@ -110,8 +93,6 @@ impl Library {
 
     /// Index every line of the database, as the app's full build does.
     fn build_index(&self, payload: Option<&str>) {
-        let index = LineIndex::create(&self.index().join("library"), &spec("")).unwrap();
-        let mut writer = index.writer(15_000_000, 1).unwrap();
         let conn = Connection::open(self.db()).unwrap();
         let mut stmt = conn
             .prepare(
@@ -119,32 +100,13 @@ impl Library {
                  JOIN book b ON b.id = l.bookId ORDER BY b.orderIndex, l.lineIndex",
             )
             .unwrap();
-        let mut rows = stmt.query([]).unwrap();
-        let (mut book, mut section, mut position) = (0, 0, 0);
-        while let Some(row) = rows.next().unwrap() {
-            let (line_id, book_id): (u64, u64) = (row.get(0).unwrap(), row.get(1).unwrap());
-            let text = super::lines::note_layout(row.get(2).unwrap());
-            let heading = text.starts_with("<h");
-            if book_id != book || heading {
-                section = line_id;
-            }
-            book = book_id;
-            writer
-                .add(&LineDoc {
-                    line_id,
-                    position,
-                    book_id,
-                    text,
-                    scope_key: Some(section),
-                    no_cross: heading,
-                    extra: Vec::new(),
-                })
-                .unwrap();
-            position += 1;
-        }
-        writer.commit(payload).unwrap();
-        writer.close_wait().unwrap();
-        index.close_wait();
+        let lines = stmt
+            .query_map([], |row| {
+                let text = super::lines::note_layout(row.get(2)?);
+                Ok((row.get(0)?, row.get(1)?, text))
+            })
+            .unwrap();
+        index::build(&self.index(), payload, lines.map(Result::unwrap));
     }
 
     /// Index documents as the app's user index does.
@@ -550,6 +512,31 @@ fn a_phrase_is_found_over_the_app_s_footnotes() {
     assert_eq!((hit.book_id, hit.text_status), (Some(5), "ok"));
     assert!(hit.snippet.contains("«אמר»"), "{}", hit.snippet);
     assert!(hit.snippet.contains("«רבי» יוחנן"), "{}", hit.snippet);
+}
+
+/// From schema 7 the bodies of footnotes are in a table of their own.
+#[test]
+fn a_footnote_s_body_is_found_and_read_where_it_belongs() {
+    let library = Library::with(&format!(
+        "{LIBRARY} UPDATE line_content SET content =
+             'אמר<sup class=\"footnote-marker\">1</sup> רבי יוחנן' WHERE id = 51;
+         CREATE TABLE line_note (lineId INTEGER, noteIndex INTEGER, charPos INTEGER,
+                                 hasMarker INTEGER, body TEXT);
+         INSERT INTO line_note VALUES (51, 0, 4, 1, 'הערת מילתבדיקה');"
+    ));
+    let db = crate::db::Db::open_file(&library.db(), false).unwrap();
+    let line = |strip| {
+        let text = db.get_text(5, 1, 1, strip, None).unwrap().unwrap();
+        text.lines[0].content.clone()
+    };
+    let indexed = super::lines::note_layout(line(false));
+    index::build(&library.index(), Some("{}"), [(51, 5, indexed)]);
+    let search = library.open();
+    let hit = &search.search(&request("מילתבדיקה", |_| {})).unwrap().hits[0];
+    assert_eq!((hit.book_id, hit.line_index), (Some(5), Some(1)));
+    assert_eq!(hit.text_status, "ok");
+    assert!(hit.snippet.contains("הערת «מילתבדיקה»"), "{}", hit.snippet);
+    assert!(line(true).contains("הערת מילתבדיקה"), "{}", line(true));
 }
 
 #[test]
@@ -1021,7 +1008,7 @@ fn personal_titles_are_read_without_a_trace() {
 }
 
 #[test]
-fn the_new_index_is_searched_with_the_lists_of_its_app() {
+fn only_the_word_lists_the_user_named_replace_the_built_in_ones() {
     let library = Library::new();
     let dictionaries = library.root.path().join("dictionaries");
     std::fs::create_dir(&dictionaries).unwrap();
@@ -1034,7 +1021,6 @@ fn the_new_index_is_searched_with_the_lists_of_its_app() {
             ..args
         };
         let paths = paths.resolve().unwrap();
-        assert_eq!(paths.dictionaries_dir.as_ref(), Some(&dictionaries));
         let search = crate::reload::open_search(&paths).unwrap().unwrap();
         search.info.acronyms_source.clone()
     };
@@ -1145,14 +1131,21 @@ fn a_read_only_copy_without_its_lock_file_says_so() {
 }
 
 #[test]
-fn a_new_index_wins_over_one_the_previous_engine_left() {
+fn an_index_of_an_older_app_is_reported_and_left_as_it_is() {
     let library = Library::new();
-    std::fs::write(library.index().join("meta.json"), b"{}").unwrap();
-    let search = library.open();
-    assert_eq!(
-        search.info.engine_schema_version,
-        seforim_engine::INDEX_FORMAT
+    for name in ["meta.json", "otzaria_index_meta.json"] {
+        std::fs::write(library.index().join(name), b"{}").unwrap();
+    }
+    // beside the current app's it makes no difference
+    assert_eq!(library.open().info.documents, 16);
+    std::fs::remove_dir_all(library.index().join("library")).unwrap();
+    let before = library.index_files();
+    let e = format!("{:#}", library.try_open().err().unwrap());
+    assert!(
+        e.contains("older Otzaria application") && e.contains("Update the Otzaria application"),
+        "{e}"
     );
+    assert_eq!(library.index_files(), before);
 }
 
 #[test]
@@ -1163,7 +1156,6 @@ fn a_rebuilt_index_is_a_new_version_of_the_library() {
         index: Some(library.index()),
         lexical_db: None,
         dictionaries_dir: None,
-        dictionaries_named: false,
         snapshot: false,
     };
     let before = crate::reload::fingerprint(&paths);

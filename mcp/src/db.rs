@@ -22,9 +22,9 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use search_engine::inline_notes::{rehydrate_inline_notes, BookNote};
 use serde::Serialize;
 
+use crate::inline_notes::{rehydrate_inline_notes, BookNote};
 use crate::paths::Paths;
 use crate::refs::{self, RefCandidate, RefIndex};
 use crate::text::{self, LineCodec};

@@ -1,5 +1,4 @@
-//! Small synthetic search benchmark. Use the same source and fixture for both
-//! revisions; these numbers do not estimate performance of a full library.
+//! Small synthetic search benchmark, to compare two revisions of the server; these numbers do not estimate performance of a full library.
 #[path = "../tests/support/search_contract.rs"]
 #[allow(dead_code)]
 mod contract;
@@ -42,7 +41,7 @@ fn main() -> anyhow::Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
-            "fixture": "17 deterministic scenarios / 15 indexed lines / sparse stable IDs",
+            "fixture": "16 deterministic scenarios / 15 indexed lines / sparse stable IDs",
             "build_profile": if cfg!(debug_assertions) { "dev" } else { "release" },
             "requests": samples.len(), "total_hit_checksum": total_hits,
             "elapsed_s": elapsed, "throughput_requests_per_s": samples.len() as f64 / elapsed,

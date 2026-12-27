@@ -1,4 +1,4 @@
-//! The books behind the new index. It stores only book numbers, so titles, facet paths
+//! The books behind the index. It stores only book numbers, so titles, facet paths
 //! and orders come from `seforim.db`; the user's own documents (`<index>/user`) are
 //! described by the payload their index was committed with.
 

@@ -1,125 +1,76 @@
-# MCP migration to the canonical Rust core
+# The search engine this server depends on
 
-The MCP now depends on `otzaria-search-core` from the canonical
-`Otzaria/otzaria_search_engine` repository. The old engine source under `vendor/`
-is removed. The facade reuses the same search implementation as Flutter without
-the Flutter bridge runtime. The MCP keeps its own protocol, admission and response
-formatting; Flutter keeps its FRB wrapper. No MCP or Tokio dependency is added to
-Flutter. The engine's annotation proc-macro remains a build-time dependency.
+Full-text search reads the index that the Otzaria application builds, with the
+application's own engine:
+[Otzaria/SeforimSearchEngine](https://github.com/Otzaria/SeforimSearchEngine). It is the
+only search engine in the server. The server keeps its own protocol, admission and
+response formatting, and never builds, repairs or merges an index.
 
-This describes the canonical engine's two adapters. The application's audited
-`dev` at `3168cc9e` pins engine revision
-`b78d36eaffcb2a5fa679d34a52133512ee55c084` in both pubspec files. That revision
-still uses schema 10 and adds a WorkGate backport to the earlier `2da2309` pin;
-no application dependency upgrade is assumed by this migration.
+The engine the server used before (`Otzaria/otzaria_search_engine`, with its Tantivy fork
+and FST patch) is archived. The records of that period stay as they were written:
+[MIGRATION_VALIDATION.md](MIGRATION_VALIDATION.md), `validation/` and `benchmarks/`.
 
-## Revisions and merge sequence
+## The dependency
 
-1. Admission control: [otzaria_mcp #4](https://github.com/Otzaria/otzaria_mcp/pull/4),
-   already merged into `249ae4e2aa80734a7e0b1ed08dbf7a98dd3e608b`.
-2. Shared core: [otzaria_search_engine #84](https://github.com/Otzaria/otzaria_search_engine/pull/84),
-   the canonical engine facade and its compatibility tests.
-3. This MCP migration: pin the core and `tantivy-fst` patch to the same accessible
-   canonical engine commit, and retain the reviewed lockfile.
+`mcp/Cargo.toml` pins the package `seforim-engine` to an exact commit of a released
+engine version, without its default features: neither ONNX nor FAISS is compiled, and CI
+checks that no ONNX runtime enters the dependency graph. The engine carries its own copy
+of Tantivy, so the workspace needs no `[patch.crates-io]`.
 
-The core and FST patch are pinned together to
-`4761356749815d283ede41ef956c64b3dbffe048` from #84. This is a reachable published
-commit, not a local checkout or a presumed future merge. Its source tree matches
-the reviewed local core `25d1073` exactly. This version incorporates current
-`refactor` at `8ef29fd592793fbc9d5af0299fdd7a8607789bac`, including the upstream
-`9f671907` ScanMode follow-up to the cold-search WorkGate fix. That follow-up
-changes production Rust. Validation records keep the earlier `72a64d0`/`b22aab7`
-captures separate from the new pin and do not claim production equivalence to
-those older revisions.
+To move to a newer engine:
 
-This work was reconstructed on 2026-11-07 from the current MCP main after the
-previous temporary workspace became unavailable. Its prior local migration commit
-was not recovered. The new test outputs are captured independently; the earlier
-report's local test counts and timings are not used as validation of this tree.
-The existing schema-10 index fixture was recovered byte-for-byte from the
-preserved core Git tree, with its independent baseline provenance intact.
-
-The current engine base already includes writer lifecycle PR
-[otzaria_search_engine #77](https://github.com/Otzaria/otzaria_search_engine/pull/77).
-This migration consumes that lifecycle rather than depending on an unmerged PR.
-Opening an MCP handle permanently disables writer acquisition. The engine's
-`writer_closed` behavior for app handles is preserved by the core change.
-
-Cargo ignores `[patch.crates-io]` in dependencies, so the workspace root retains
-the canonical engine's exact Tantivy fork and FST patch. Updating only the facade
-revision without its FST patch is not a supported update procedure.
+1. Take the commit that the application pins, so both read and write the same index
+   format (`seforim_engine::INDEX_FORMAT`).
+2. Update `rev` in `mcp/Cargo.toml`, `ENGINE_VERSION` in `mcp/src/seforim/mod.rs` and
+   `Cargo.lock`.
+3. Run the commands below. `mcp/tests/fixtures/search_contract.json` holds the complete
+   answers of 16 searches: explain every difference in it before accepting it.
+   `cargo run -p otzaria-mcp --example search_contract` prints the new one.
 
 ## Index and identifier contract
 
-Current canonical code (7.6.2) opens schemas 10 to 12 after checking the exact stored
-Tantivy schema for the declared version. Index schemas 7–9 require an application
-rebuild; a newer schema requires an engine update. The package version alone is
-not a compatibility check: both schema-10 and schema-11 engine revisions are
-labelled 7.0.1 upstream. The read-only open performs the canonical check and does
-not rewrite metadata, create an index, recover a sidecar, or open an index writer.
-The narrow canonical exception for missing metadata remains limited to an empty
-index whose stored Tantivy schema exactly matches the current one.
+- `<index>/library` holds one document per line of `seforim.db`, and `<index>/user` the
+  personal books, attached databases and PDFs. The index has no titles, categories or
+  text of official books: the server reads them from `seforim.db`.
+- Official book IDs come only from `file_path = id:<bookId>`. Personal, attached and PDF
+  results keep their own source and never get a `book_id`.
+- An index in another format, one that is still being built, or a missing one disables
+  the search tools with an explanation, also in `library_info`. The tools that read only
+  SQLite stay available.
 
-An incompatible or missing index disables full-text tools with an explanation in
-`library_info`; SQLite-only tools stay available. The MCP never rebuilds the
-application's index. Tantivy's metadata coordination lock file may be created by
-an otherwise read-only reader; it is not a writer lock or index mutation.
+### An index of an older application
 
-Official SQLite book IDs come only from `file_path = id:<bookId>`, never from the
-engine's internal book number. Sparse IDs and differing insertion, catalogue and
-generation orders are tested. User, external and PDF results retain their existing
-source classifications and do not acquire false SQLite IDs.
+Applications from before SeforimSearchEngine wrote a Tantivy index directly in `<index>`
+(`<index>/meta.json`). The server does not read it: the search tools and `library_info`
+answer that the Otzaria application must be updated and build its new index. Path
+detection takes such a folder only when no candidate holds a current index. Once the
+application builds `<index>/library` there, the watcher opens it without a restart.
+
+A server without the previous engine must therefore be released together with, or after,
+the application that builds the new index.
 
 ## Concurrency and refresh
 
-The admission gates remain before `spawn_blocking`. The merged admission change's
-reserved FIFO maintenance slot, live metadata reads inside workers, and parameter
-validation before admission are retained. Search and maintenance use the same
-lane; queued work captures the current snapshot only after admission. Queries
-that have already started keep their permit until completion.
+Search and maintenance use one admission lane; see
+[admission-control.md](admission-control.md). The watcher debounces changes of the
+database, a non-empty WAL and the `meta.json` of both indexes, and opens and publishes
+new handles on an admitted worker, checking the file fingerprint before and after.
 
-The search mutex remains: the engine has mutable caches and a process-wide line
-source. The SQLite mutex remains: one connection and mutable decompression context
-are shared. Removing either requires separate safety analysis and measurement.
+A snapshot swap is not a transaction across the database and the index. A line in which
+the match is no longer found is marked `stale` and not highlighted, and a line that moved
+to another book is returned without text. `data_version` is a file-generation hint, not a
+transaction identifier.
 
-The watcher debounces DB, non-empty WAL, index metadata and book-order changes,
-then opens and publishes handles on an admitted blocking worker. It checks the
-file fingerprint before and after opening. File identity catches an atomic
-replacement even if size and modification time were preserved. Empty WAL and
-absent WAL are equivalent; only WAL `ctime` is ignored on Unix because SQLite can
-change it while synchronizing file permissions without changing content. WAL
-identity, size and modification time are still tracked, as are all DB/index
-timestamps. Explicit immutable snapshot mode ignores WAL as SQLite does.
+The index is closed after a few idle seconds and while the application updates the
+library, because the engine holds a shared lock that keeps the application from replacing
+it.
 
-A snapshot swap is not a transaction across the DB and index. SQLite readers
-see live WAL commits and the engine source is process-wide. The index's content
-checks therefore remain essential: a current row that differs from the indexed
-row is marked `stale` and is not highlighted as a match. `data_version` is a
-file-generation hint, not a transaction identifier. Fresh DB schema metadata is
-still read in the admitted worker, even before the watcher reopens handles.
+## Footnotes
 
-## Notes and response compatibility
-
-The DB adapter understands current `line_note.hasMarker` flags and dictionary-
-compressed note bodies, while preserving legacy `marker`/TEXT layout support.
-It uses the canonical note renderer. Malformed compressed bodies, UTF-8 or current
-marker flags produce contextual errors; NULL bodies and malformed note indices
-follow the engine's skip rules. Base text and notes for each read batch share one
-SQLite transaction, with failures releasing it. Link offsets continue to
-address the original base text rather than inserted note bodies.
-
-Regression coverage includes a 17-scenario MCP golden from current main before
-migration, exact catalogue/generation/relevance ordering, a real fuzzy typo,
-pagination, facets, grouping, negative/advanced queries, and all snippet fields.
-The relevance fixture has distinct ranks and was verified in three independent
-baseline processes without normalization. A separate preserved schema-10 index
-checks 16 wrapper responses against the old canonical engine's captured results
-and verifies that opening, searching and closing leave its bytes unchanged.
-
-`library_reload` tests exercise WAL commits/checkpoints, file identity, stale
-queued refreshes, concurrent queries, full DB/index replacement, and stale-hit
-highlight suppression. `schema7_tests` retains legacy note coverage; current
-layout tests cover compressed notes and corruption handling.
+From schema 7 of `seforim.db` the bodies of footnotes are in `line_note`.
+`mcp/src/inline_notes.rs` puts them back into the line by the application's rules, for
+`get_text`, commentaries, link snippets and search snippets. Link offsets keep addressing
+the stored text, without the inserted bodies.
 
 ## Validation commands
 
@@ -131,12 +82,7 @@ cargo tree --locked -p otzaria-mcp --edges normal --prefix none
 cargo run --locked -p otzaria-mcp --example search_benchmark
 ```
 
-CI runs these quality gates and builds release binaries on both Linux and macOS
-architectures and Windows x86-64. Real-data tests require an external library;
-the synthetic fixtures run unconditionally. The synthetic search benchmark is
-for reproducible comparisons of these paths, not a forecast for a full library.
-Admission queue/latency/throughput/memory results remain documented separately in
-[`admission-control.md`](admission-control.md).
-
-The fresh test counts, independent QA evidence, paired measurements and their
-limitations are recorded in [MIGRATION_VALIDATION.md](MIGRATION_VALIDATION.md).
+CI runs the quality gates and builds release binaries for Linux and macOS (both
+architectures) and Windows x86-64. Real-data tests need a library (`OTZARIA_TEST_DB`);
+the synthetic fixtures always run. The synthetic benchmark compares revisions of the
+server and does not predict the speed over a full library.

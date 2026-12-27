@@ -2,10 +2,9 @@
 //! and rebuild the Tantivy index while the MCP is running. A `Library` holds the
 //! current `Snapshot` (DB + index) behind an `RwLock`; a background task polls a
 //! file fingerprint and, once a change has settled, rebuilds and swaps the handles.
-//! This is not a transaction across the DB and index: SQLite remains WAL-aware,
-//! and the engine's line source is process-wide. The engine reports mismatched
-//! live rows as `stale` and suppresses highlights instead of presenting stale text
-//! as indexed text. New requests capture the published snapshot in their worker.
+//! This is not a transaction across the DB and index: SQLite remains WAL-aware, so a
+//! row that no longer matches the index is reported as `stale` and not highlighted.
+//! New requests capture the published snapshot in their worker.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -169,18 +168,12 @@ pub(crate) fn open_search(paths: &Paths) -> Result<Option<Arc<Search>>, String> 
             index_dir,
             paths.lexical_db.as_deref(),
             &paths.db,
-            // The app that writes the new index reads only the lists it is built with:
-            // files it finds on disk are what an older version left.
-            paths
-                .dictionaries_dir
-                .as_deref()
-                .filter(|_| paths.dictionaries_named || !crate::seforim::is_index(index_dir)),
+            paths.dictionaries_dir.as_deref(),
         ) {
             Ok(s) => {
                 eprintln!(
-                    "otzaria-mcp: opened index ({} docs, schema {:?}, engine {})",
+                    "otzaria-mcp: opened index ({} docs, engine {})",
                     s.doc_count(),
-                    s.info.found_schema_version,
                     s.info.engine_version
                 );
                 Ok(Some(Arc::new(s)))
@@ -208,9 +201,6 @@ pub fn fingerprint(paths: &Paths) -> String {
         hash_file(&PathBuf::from(wal), true, &mut hasher);
     }
     if let Some(idx) = &paths.index {
-        hash_file(&idx.join("meta.json"), false, &mut hasher);
-        hash_file(&idx.join("otzaria_index_meta.json"), false, &mut hasher);
-        hash_file(&idx.join("otzaria_book_order.json"), false, &mut hasher);
         for file in crate::seforim::version_files(idx) {
             hash_file(&file, false, &mut hasher);
         }

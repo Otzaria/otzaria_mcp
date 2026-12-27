@@ -1,6 +1,5 @@
-//! Reproducible JSON used to compare the pre-migration MCP with the shared core.
-//! `--create ROOT` leaves a fixture for an independently built engine adapter.
-//! `--open ROOT` opens an existing fixture without indexing or metadata changes.
+//! Prints `tests/fixtures/search_contract.json` as the engine now answers it.
+//! `--create ROOT` leaves the library it is made of; `--open ROOT` reads one left before.
 #[path = "../tests/support/search_contract.rs"]
 mod contract;
 

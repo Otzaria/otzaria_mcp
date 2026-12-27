@@ -1,4 +1,4 @@
-//! What the new index leaves to `seforim.db`: a hit's place, reference, section and text.
+//! What the index leaves to `seforim.db`: a hit's place, reference, section and text.
 //! Every text read skips publisher-protected books.
 
 use std::collections::HashMap;
@@ -76,8 +76,8 @@ pub(super) fn read(db: &Db, wanted: &[(u64, u64)], with_text: bool) -> Result<Ha
     Ok(lines)
 }
 
-/// The path of headings each line is under, outermost first: the reference the previous
-/// index kept. Lines under no heading are absent.
+/// The path of headings each line is under, outermost first. Lines under no heading are
+/// absent.
 fn heading_paths(
     conn: &Connection,
     ids: impl Iterator<Item = u64>,
