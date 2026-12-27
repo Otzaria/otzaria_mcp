@@ -39,7 +39,7 @@ use crate::search::{
 use catalog::{is_user, Catalog, UserDocs};
 use lexicons::Lexicons;
 
-const ENGINE_VERSION: &str = "seforim-engine 0.3.4";
+const ENGINE_VERSION: &str = "seforim-engine 0.3.5";
 
 /// The longest search: an MCP client commonly waits a minute, and until a search ends no
 /// other one runs and the app cannot replace the index.
@@ -53,6 +53,9 @@ const MERGED_SIBLINGS: usize = 10;
 
 /// Characters shown of a line whose match is no longer found in it.
 const STALE_LINE_CHARS: usize = 400;
+
+/// The index's field that holds a line's section.
+const SECTION: &str = "section_id";
 
 /// The user index's field that holds a line's text.
 const USER_TEXT: &str = "doc_text";
@@ -226,7 +229,7 @@ impl Index {
             let hits = std::mem::take(&mut found.hits);
             let page = (req.offset as usize, req.limit as usize);
             let (cards, groups) = if grouped {
-                let (cards, groups) = self.group(hits, &open.docs, page)?;
+                let (cards, groups) = open.group(hits, page)?;
                 (cards, Some(groups))
             } else {
                 let hits = hits.into_iter().skip(page.0).take(page.1);
@@ -275,48 +278,6 @@ impl Index {
             open.library.count_options(&options, Some(cancel))
         })?;
         Ok(count.books)
-    }
-
-    /// The page `(offset, limit)` of `hits` grouped by heading (a PDF: by page), and the
-    /// number of groups. A group stands where its first hit does.
-    fn group(
-        &self,
-        hits: Vec<PlacedHit>,
-        docs: &UserDocs,
-        (offset, limit): (usize, usize),
-    ) -> Result<(Vec<Card>, usize)> {
-        #[derive(PartialEq, Eq, Hash)]
-        enum Key {
-            Section(u64, i64),
-            Page(u64, u64),
-            Alone(u64),
-        }
-        let library = hits.iter().map(|h| h.line_id).filter(|id| !is_user(*id));
-        let sections = lines::sections(&self.db, library)?;
-        let mut order: HashMap<Key, usize> = HashMap::new();
-        let mut cards: Vec<Card> = Vec::new();
-        for hit in hits {
-            let key = match (docs.line(hit.line_id), sections.get(&hit.line_id)) {
-                (Some(at), _) => Key::Page(hit.book_id, at.locator),
-                (None, Some(section)) => Key::Section(hit.book_id, *section),
-                (None, None) => Key::Alone(hit.line_id),
-            };
-            let next = order.len();
-            let group = *order.entry(key).or_insert(next);
-            if group < offset || group >= offset.saturating_add(limit) {
-                continue;
-            }
-            match cards.get_mut(group - offset) {
-                None => cards.push(Card::single(hit)),
-                Some(card) => {
-                    card.merged_count += 1;
-                    if card.siblings.len() < MERGED_SIBLINGS {
-                        card.siblings.push(hit);
-                    }
-                }
-            }
-        }
-        Ok((cards, order.len()))
     }
 
     fn results(
@@ -651,6 +612,42 @@ impl Handles {
             .attach_peers(vec![user.clone()])
             .map_err(failed)?;
         Ok((user, docs))
+    }
+
+    /// The page `(offset, limit)` of `hits` grouped by heading (a PDF: by page), and the
+    /// number of groups. A group stands where its first hit does.
+    fn group(
+        &self,
+        hits: Vec<PlacedHit>,
+        (offset, limit): (usize, usize),
+    ) -> Result<(Vec<Card>, usize)> {
+        // The sections of the index, as in the app and in a same-section search. The table of
+        // contents has other ones: in some books, an entry for every line.
+        let lines: Vec<u64> = hits.iter().map(|hit| hit.line_id).collect();
+        let sections = self.library.first_values(SECTION, &lines).map_err(failed)?;
+        let mut order: HashMap<(bool, u64), usize> = HashMap::new();
+        let mut cards: Vec<Card> = Vec::new();
+        for (hit, section) in hits.into_iter().zip(sections) {
+            let key = match section {
+                0 => (false, hit.line_id), // in no section: alone
+                section => (true, section),
+            };
+            let next = order.len();
+            let group = *order.entry(key).or_insert(next);
+            if group < offset || group >= offset.saturating_add(limit) {
+                continue;
+            }
+            match cards.get_mut(group - offset) {
+                None => cards.push(Card::single(hit)),
+                Some(card) => {
+                    card.merged_count += 1;
+                    if card.siblings.len() < MERGED_SIBLINGS {
+                        card.siblings.push(hit);
+                    }
+                }
+            }
+        }
+        Ok((cards, order.len()))
     }
 
     /// The kept text of user lines, by id.

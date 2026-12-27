@@ -24,7 +24,7 @@ schemars = "1.0"
 rmcp = { version = "2.2.0", features = ["transport-io", "schemars"] }
 # The engine of the app's index (`<index>/library`), as a plain Rust crate: no C ABI
 # library to ship, and neither ONNX nor FAISS is compiled.
-seforim_engine = { package = "seforim-engine", git = "https://github.com/Otzaria/SeforimSearchEngine", rev = "4e36d34a98ea373a23565df86b42e2d0c869e3be", default-features = false }
+seforim_engine = { package = "seforim-engine", git = "https://github.com/Otzaria/SeforimSearchEngine", rev = "a4748615cd927e261c3c23639f92ae56e4cb6c85", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

@@ -120,7 +120,14 @@ impl Library {
         let mut registry = serde_json::Map::new();
         for (no, (key, stored, lines)) in docs.iter().enumerate() {
             let first = USER_BASE + ((no as u64) << 22);
+            // a section starts at a heading, and at every page of a PDF
+            let mut section = first;
+            let mut page = None;
             for (i, (line, locator)) in lines.iter().enumerate() {
+                let new_page = key.ends_with(".pdf") && page.replace(locator) != Some(locator);
+                if new_page || line.starts_with("<h") {
+                    section = first + i as u64;
+                }
                 let mut extra = vec![(path, ExtraValue::Facet(format!("/{key}")))];
                 if *stored {
                     extra.push((text, ExtraValue::Text(line.to_string())));
@@ -131,7 +138,7 @@ impl Library {
                         position: first + i as u64,
                         book_id: USER_BASE + no as u64,
                         text: line.to_string(),
-                        scope_key: Some(first + locator),
+                        scope_key: Some(section),
                         no_cross: line.starts_with("<h"),
                         extra,
                     })
@@ -671,6 +678,54 @@ fn results_group_by_heading() {
 
     let refused = grouped("identical_text", 0).unwrap_err().to_string();
     assert!(refused.contains("identical_text"), "{refused}");
+}
+
+/// A group is a section of the index, as in the app: some books have an entry in the table
+/// of contents for every line.
+#[test]
+fn an_entry_for_every_line_does_not_split_a_section() {
+    let library = Library::new();
+    let conn = Connection::open(library.db()).unwrap();
+    conn.execute_batch(
+        "INSERT INTO tocEntry (id, bookId, parentId, textId, level, lineId, isLastChild, hasChildren)
+             VALUES (12, 4, 9, 11, 2, 41, 0, 0), (13, 4, 9, 11, 2, 42, 0, 0);
+         UPDATE line_toc SET tocEntryId = 12 WHERE lineId = 41;
+         UPDATE line_toc SET tocEntryId = 13 WHERE lineId = 42;",
+    )
+    .unwrap();
+    drop(conn);
+    library.build_user_index(&[
+        (
+            "uid:7",
+            true,
+            &[
+                ("<h2>פרק א</h2>", 0),
+                ("מצות התלויות", 1),
+                ("ועוד מצות", 2),
+                ("<h2>פרק ב</h2>", 3),
+                ("שאר מצות", 4),
+            ],
+        ),
+        (
+            "%2FUsers/x/קובץ.pdf",
+            true,
+            &[("מצות", 0), ("עוד מצות", 0), ("סוף מצות", 1)],
+        ),
+    ]);
+    let search = library.open();
+    let out = search.search(&request("מצות", |r| r.grouping = "same_section".into()));
+    let out = out.unwrap();
+    let cards: Vec<_> = out
+        .hits
+        .iter()
+        .map(|hit| (&hit.source, hit.merged_count))
+        .collect();
+    use SearchHitSource::{Official, Pdf, User};
+    assert_eq!(
+        cards,
+        [(&Official, 2), (&User, 2), (&User, 1), (&Pdf, 2), (&Pdf, 1)]
+    );
+    assert_eq!((out.total, out.group_count), (8, Some(5)));
 }
 
 #[test]

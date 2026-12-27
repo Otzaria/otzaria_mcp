@@ -1,4 +1,4 @@
-//! What the index leaves to `seforim.db`: a hit's place, reference, section and text.
+//! What the index leaves to `seforim.db`: a hit's place, reference and text.
 //! Every text read skips publisher-protected books.
 
 use std::collections::HashMap;
@@ -151,10 +151,6 @@ pub(super) fn context(db: &Db, line_id: u64) -> Result<(String, String)> {
 }
 
 /// The table-of-contents entry each line is under; lines without one are absent.
-pub(super) fn sections(db: &Db, ids: impl Iterator<Item = u64>) -> Result<HashMap<u64, i64>> {
-    toc_entries(&db.lock()?.conn, ids)
-}
-
 fn toc_entries(conn: &Connection, ids: impl Iterator<Item = u64>) -> Result<HashMap<u64, i64>> {
     let has = |sql: &str| conn.prepare(sql).is_ok();
     let sql = if has("SELECT lineId, tocEntryId FROM line_toc") {
