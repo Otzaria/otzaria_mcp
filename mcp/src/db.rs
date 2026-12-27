@@ -1,6 +1,7 @@
 //! Read-only access to Otzaria's `seforim.db`.
 //!
-//! Supports the current library (schema 7: footnote bodies in `line_note`, text split into
+//! Supports the current library (schema 8: `book.leadsShelf`; footnote bodies in
+//! `line_note`, publisher restrictions in `book_protection`, text split into
 //! `line_content` and compressed with zstd dictionaries, `version_line`, `line_ref`,
 //! `line_dh`, `link_anchor`, `link_coverage`, `link_suppressed_side`, publication data,
 //! category descriptions, …) and degrades gracefully on older databases (schema ≤ 5,
@@ -323,7 +324,31 @@ pub struct Caps {
     pub alt_toc: bool,
     /// `book_protection`: publisher restrictions (the app's `BookProtection`).
     pub book_protection: bool,
+    /// `book.leadsShelf` (schema 8): books listed before their shelf's subcategories.
+    pub book_leads_shelf: bool,
 }
+
+/// A publisher-protected book (`book_protection.level` >= 1): exporting its text is not
+/// allowed, so, like the app's plugin API (`textAvailable: false`), no tool returns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtectedBookError {
+    pub book_id: i64,
+    pub title: String,
+    pub level: i64,
+}
+
+impl std::fmt::Display for ProtectedBookError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the publisher restricted access to the text of {:?} (book_id={}, protection level {}); \
+             it can only be read in the Otzaria app",
+            self.title, self.book_id, self.level
+        )
+    }
+}
+
+impl std::error::Error for ProtectedBookError {}
 
 impl Caps {
     fn probe(conn: &Connection) -> Result<Caps> {
@@ -377,6 +402,7 @@ impl Caps {
             book_generation: t("book_generation") && t("generation"),
             alt_toc: t("alt_toc_structure") && t("alt_toc_entry"),
             book_protection: t("book_protection"),
+            book_leads_shelf: book_cols.contains("leadsShelf"),
         })
     }
 }
@@ -635,6 +661,7 @@ impl Db {
     }
 
     /// Decoded text of the given `line.id`s (batched), with base notes restored.
+    /// Lines of protected books are left out.
     pub(crate) fn texts_by_line_id(
         &self,
         inner: &mut Inner,
@@ -647,9 +674,10 @@ impl Db {
         for chunk in unique.chunks(400) {
             let ph = vec!["?"; chunk.len()].join(",");
             let sql = format!(
-                "SELECT l.id, {} FROM line l {} WHERE l.id IN ({ph})",
+                "SELECT l.id, {} FROM line l {} WHERE l.id IN ({ph}) {}",
                 self.content_col(),
-                self.content_join()
+                self.content_join(),
+                self.unprotected_line()
             );
             // A WAL writer may replace content and notes in one transaction.
             // Read both from one snapshot, then release it before decoding.
@@ -730,6 +758,12 @@ impl Db {
             .flat_map(|(_, source, target)| [source.line_id, target.line_id])
             .collect();
         let texts = self.texts_by_line_id(&mut inner, &line_ids)?;
+        let protected = self.protected_among(
+            &inner,
+            endpoints
+                .iter()
+                .flat_map(|(_, source, target)| [source.book_id, target.book_id]),
+        )?;
         Ok(endpoints
             .into_iter()
             .map(|(id, source, target)| {
@@ -739,21 +773,27 @@ impl Db {
                         .map(|t| text::snippet(t, 160))
                         .unwrap_or_default()
                 };
-                (
-                    id,
-                    serde_json::json!({
-                        "source_book_id": source.book_id,
-                        "source_book_title": source.title,
-                        "source_line_index": source.line_index,
-                        "source_ref": source.he_ref,
-                        "source_snippet": snippet(source.line_id),
-                        "target_book_id": target.book_id,
-                        "target_book_title": target.title,
-                        "target_line_index": target.line_index,
-                        "target_ref": target.he_ref,
-                        "target_snippet": snippet(target.line_id),
-                    }),
-                )
+                let mut fields = serde_json::json!({
+                    "source_book_id": source.book_id,
+                    "source_book_title": source.title,
+                    "source_line_index": source.line_index,
+                    "source_ref": source.he_ref,
+                    "source_snippet": snippet(source.line_id),
+                    "target_book_id": target.book_id,
+                    "target_book_title": target.title,
+                    "target_line_index": target.line_index,
+                    "target_ref": target.he_ref,
+                    "target_snippet": snippet(target.line_id),
+                });
+                for (side, book_id) in [
+                    ("source_text_restricted", source.book_id),
+                    ("target_text_restricted", target.book_id),
+                ] {
+                    if protected.contains(&book_id) {
+                        fields[side] = true.into();
+                    }
+                }
+                (id, fields)
             })
             .collect())
     }
@@ -802,6 +842,7 @@ impl Db {
             .collect())
     }
 
+    /// Stored rows of the range; none for a protected book.
     fn stored_lines_in_range(
         &self,
         inner: &Inner,
@@ -811,9 +852,10 @@ impl Db {
     ) -> Result<Vec<StoredLineRow>> {
         let sql = format!(
             "SELECT l.lineIndex, l.id, l.heRef, {} FROM line l {} \
-              WHERE l.bookId = ?1 AND l.lineIndex BETWEEN ?2 AND ?3 ORDER BY l.lineIndex",
+              WHERE l.bookId = ?1 AND l.lineIndex BETWEEN ?2 AND ?3 {} ORDER BY l.lineIndex",
             self.content_col(),
-            self.content_join()
+            self.content_join(),
+            self.unprotected_line()
         );
         let mut stmt = inner.conn.prepare(&sql)?;
         let rows = stmt
@@ -871,7 +913,7 @@ impl Db {
         self.meta_int("db_version")
     }
 
-    /// `schema_meta.db_schema_version` (table layout version; 6 today).
+    /// `schema_meta.db_schema_version` (table layout version; 8 today).
     pub fn db_schema_version(&self) -> Option<i64> {
         self.meta_int("db_schema_version")
     }
@@ -941,7 +983,8 @@ impl Db {
         }
         // Fill snippets with the decoded text of each candidate line.
         for c in &mut cands {
-            if c.snippet.is_empty() {
+            c.text_restricted = self.protection_level(&inner, c.book_id)?.is_some();
+            if !c.text_restricted && c.snippet.is_empty() {
                 let lines =
                     self.lines_in_range(&mut inner, c.book_id, c.line_index, c.line_index)?;
                 if let Some((_, _, _, html)) = lines.first() {
@@ -1061,30 +1104,83 @@ impl Db {
         Ok(out)
     }
 
-    /// Maximum lines a protected book can return per text call. Callers that add
-    /// context before a requested line must fit that context inside this budget.
-    pub fn text_line_limit(&self, book_id: i64) -> Result<Option<i64>> {
-        let inner = self.lock()?;
-        Ok(self
-            .protection_level(&inner, book_id)?
-            .map(|_| PROTECTED_LINE_LIMIT))
+    // ── publisher protection ─────────────────────────────────────────────────
+    /// SQL condition on a `line l` row: its book is not protected. Every shared text
+    /// read applies it, so a caller that misses the check still returns no text.
+    fn unprotected_line(&self) -> &'static str {
+        if self.caps.book_protection {
+            "AND NOT EXISTS (SELECT 1 FROM book_protection bp \
+              WHERE bp.bookId = l.bookId AND bp.level > 0)"
+        } else {
+            ""
+        }
     }
 
+    /// Fail with [`ProtectedBookError`] when the book's text may not leave the library.
+    pub(crate) fn ensure_text_available(&self, inner: &Inner, book_id: i64) -> Result<()> {
+        let Some(level) = self.protection_level(inner, book_id)? else {
+            return Ok(());
+        };
+        let title = inner
+            .conn
+            .query_row("SELECT title FROM book WHERE id = ?1", [book_id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .unwrap_or_default();
+        Err(ProtectedBookError {
+            book_id,
+            title,
+            level,
+        }
+        .into())
+    }
+
+    /// Which of these books are protected (their text is withheld).
+    pub(crate) fn protected_among(
+        &self,
+        inner: &Inner,
+        ids: impl IntoIterator<Item = i64>,
+    ) -> Result<HashSet<i64>> {
+        let ids: HashSet<i64> = ids.into_iter().collect();
+        let mut protected = HashSet::new();
+        for id in ids {
+            if self.protection_level(inner, id)?.is_some() {
+                protected.insert(id);
+            }
+        }
+        Ok(protected)
+    }
+
+    /// Remove the text of protected books from search hits: the engine reads
+    /// seforim.db on its own connection and does not know `book_protection`.
+    pub fn withhold_protected_hits(&self, hits: &mut [crate::search::SearchHit]) -> Result<()> {
+        let inner = self.lock()?;
+        let protected = self.protected_among(&inner, hits.iter().filter_map(|h| h.book_id))?;
+        for hit in hits {
+            if hit.book_id.is_some_and(|id| protected.contains(&id)) {
+                hit.snippet.clear();
+                hit.text_restricted = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// The book's `book_protection.level`, `None` when it is not protected.
     fn protection_level(&self, inner: &Inner, book_id: i64) -> Result<Option<i64>> {
         if !self.caps.book_protection {
             return Ok(None);
         }
         Ok(inner
             .conn
-            .query_row(
-                "SELECT level FROM book_protection WHERE bookId = ?1 AND level > 0",
-                [book_id],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT level FROM book_protection WHERE bookId = ?1 AND level > 0")?
+            .query_row([book_id], |r| r.get(0))
             .optional()?)
     }
 
     // ── get_text ─────────────────────────────────────────────────────────────
+    /// Lines of a book, or `None` for an unknown book. A protected book's text is
+    /// refused with [`ProtectedBookError`].
     pub fn get_text(
         &self,
         book_id: i64,
@@ -1105,14 +1201,7 @@ impl Db {
         let Some((book_title, total_lines)) = book else {
             return Ok(None);
         };
-        // As the app's `BookProtection`: a protected book leaves the reader at most
-        // `copySegmentLimit` (40) lines per action.
-        let protection_level = self.protection_level(&inner, book_id)?;
-        let limit = if protection_level.is_some() {
-            limit.clamp(0, PROTECTED_LINE_LIMIT)
-        } else {
-            limit
-        };
+        self.ensure_text_available(&inner, book_id)?;
 
         let (sql, version_info) = match version {
             None => (
@@ -1227,7 +1316,6 @@ impl Db {
             book_title,
             total_lines,
             version: version_info,
-            protection_level,
             lines,
             next_line_index,
         }))
@@ -1308,6 +1396,7 @@ impl Db {
                         default_targumim: Vec::new(),
                         alt_structures: Vec::new(),
                         versions: Vec::new(),
+                        protection: None,
                     })
                 })
                 .optional()?
@@ -1339,6 +1428,12 @@ impl Db {
             Ok(v)
         };
 
+        info.protection = self
+            .protection_level(&inner, book_id)?
+            .map(|level| Protection {
+                level,
+                text_available: false,
+            });
         info.authors = strings(
             "SELECT a.name FROM book_author ba JOIN author a ON ba.authorId = a.id WHERE ba.bookId = ?1",
         )?;
@@ -1669,10 +1764,15 @@ impl Db {
 
         let books = match category_id {
             Some(id) => {
-                let mut stmt = inner.conn.prepare(
-                    "SELECT id, title, heRef, isBaseBook, totalLines FROM book \
-                      WHERE categoryId = ?1 ORDER BY orderIndex, title LIMIT ?2",
-                )?;
+                let leads = if self.caps.book_leads_shelf {
+                    "leadsShelf"
+                } else {
+                    "0"
+                };
+                let mut stmt = inner.conn.prepare(&format!(
+                    "SELECT id, title, heRef, isBaseBook, totalLines, {leads} AS leads FROM book \
+                      WHERE categoryId = ?1 ORDER BY leads != 0 DESC, orderIndex, title LIMIT ?2"
+                ))?;
                 let v = stmt
                     .query_map(rusqlite::params![id, limit], |r| {
                         Ok(CategoryBook {
@@ -1681,6 +1781,7 @@ impl Db {
                             he_ref: r.get(2)?,
                             is_base_book: r.get::<_, i64>(3)? != 0,
                             total_lines: r.get(4)?,
+                            leads_shelf: r.get::<_, i64>(5)? != 0,
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1793,15 +1894,9 @@ pub struct GetTextResult {
     pub total_lines: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<VersionRef>,
-    /// Publisher protection level (`book_protection`); text is limited to 40 lines per call.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub protection_level: Option<i64>,
     pub lines: Vec<TextLine>,
     pub next_line_index: Option<i64>,
 }
-
-/// The app's `BookProtection.copySegmentLimit`.
-const PROTECTED_LINE_LIMIT: i64 = 40;
 
 #[derive(Debug, Serialize)]
 pub struct Connections {
@@ -1865,6 +1960,16 @@ pub struct BookInfo {
     pub default_targumim: Vec<NamedBook>,
     pub alt_structures: Vec<AltStructure>,
     pub versions: Vec<BookVersion>,
+    /// Publisher restriction; only on a protected book, whose text no tool returns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protection: Option<Protection>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Protection {
+    /// `book_protection.level`.
+    pub level: i64,
+    pub text_available: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1933,6 +2038,10 @@ pub struct CategoryBook {
     pub he_ref: Option<String>,
     pub is_base_book: bool,
     pub total_lines: i64,
+    /// The app lists this book before the subcategories (`book.leadsShelf`, schema 8);
+    /// the other books come after them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub leads_shelf: bool,
 }
 
 #[derive(Debug, Serialize)]
