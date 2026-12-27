@@ -6,6 +6,9 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/index.rs"]
+mod index;
+
 type Reader = BufReader<ReadHalf<tokio::io::DuplexStream>>;
 type Writer = WriteHalf<tokio::io::DuplexStream>;
 
@@ -63,7 +66,6 @@ fn library(path: std::path::PathBuf) -> std::sync::Arc<Library> {
         index: None,
         lexical_db: None,
         dictionaries_dir: None,
-        dictionaries_named: false,
         snapshot: false,
     })
     .unwrap()
@@ -314,7 +316,6 @@ async fn mcp_responses_track_wal_metadata_without_reloading() {
             index: None,
             lexical_db: None,
             dictionaries_dir: None,
-            dictionaries_named: false,
             snapshot: false
         })
     );
@@ -593,53 +594,37 @@ async fn protected_book_text_is_refused_and_ref_snippets_are_withheld() {
     }
 }
 
-/// The engine reads seforim.db by itself, so the tool must filter what it returns.
 #[tokio::test]
 async fn full_text_search_withholds_snippets_of_protected_books() {
-    use search_engine::api::search_engine::{configure_line_source, SearchEngine, TextStorage};
-
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("seforim.db");
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "CREATE TABLE book (id INTEGER PRIMARY KEY, title TEXT, totalLines INTEGER);
+        "CREATE TABLE book (id INTEGER PRIMARY KEY, title TEXT, totalLines INTEGER,
+                            categoryId INTEGER, isBaseBook INTEGER);
          CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER,
                             heRef TEXT, content TEXT);
          CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY, level INTEGER);
-         INSERT INTO book VALUES (1, 'מוגן', 1), (2, 'חופשי', 1);
+         INSERT INTO book VALUES (1, 'מוגן', 1, 1, 0), (2, 'חופשי', 1, 1, 0);
          INSERT INTO line VALUES (1, 1, 0, NULL, 'שלום מוגן'), (2, 2, 0, NULL, 'שלום חופשי');
          INSERT INTO book_protection VALUES (1, 1);",
     )
     .unwrap();
+    db.execute_batch(index::CATALOG_TABLES).unwrap();
     drop(db);
     let index = tmp.path().join("index");
-    std::fs::create_dir_all(&index).unwrap();
-    configure_line_source(path.to_string_lossy().into_owned()).unwrap();
-    let mut writer = SearchEngine::new(index.to_str().unwrap());
-    for (id, title, text) in [(1, "מוגן", "שלום מוגן"), (2, "חופשי", "שלום חופשי")]
-    {
-        writer
-            .add_text_book(
-                title.into(),
-                format!("/ספר/id:{id}"),
-                format!("id:{id}"),
-                text.into(),
-                None,
-                TextStorage::LibraryDb,
-                None,
-                None,
-            )
-            .unwrap();
-    }
-    writer.commit().unwrap();
-    drop(writer);
+    let lines = [(1, 1, "שלום מוגן"), (2, 2, "שלום חופשי")];
+    index::build(
+        &index,
+        Some("{}"),
+        lines.map(|(line, book, text)| (line, book, text.to_string())),
+    );
 
     let lib = Library::open(Paths {
         db: path,
         index: Some(index),
         lexical_db: None,
         dictionaries_dir: None,
-        dictionaries_named: false,
         snapshot: false,
     })
     .unwrap();
@@ -664,6 +649,46 @@ async fn full_text_search_withholds_snippets_of_protected_books() {
             assert!(hit.get("text_restricted").is_none(), "{body}");
         }
     }
+}
+
+/// The searches say what to update, and every other tool works.
+#[tokio::test]
+async fn an_index_of_an_older_app_is_explained_to_the_client() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("seforim.db");
+    drop(reference_fixture(&path));
+    let index = tmp.path().join("index");
+    std::fs::create_dir(&index).unwrap();
+    std::fs::write(index.join("meta.json"), b"{}").unwrap();
+    let lib = Library::open(Paths {
+        db: path,
+        index: Some(index),
+        lexical_db: None,
+        dictionaries_dir: None,
+        snapshot: false,
+    })
+    .unwrap();
+    let (mut reader, mut writer) = client(lib).await;
+    let mut call = async |id, name: &str, arguments: Value| {
+        let params = json!({"name": name, "arguments": arguments});
+        request(&mut reader, &mut writer, id, "tools/call", params).await
+    };
+    for (id, name) in [(2, "full_text_search"), (3, "search_facet_counts")] {
+        let response = call(id, name, json!({"query": "שלום"})).await;
+        let error = response["error"]["message"].as_str().unwrap();
+        assert!(error.contains("older Otzaria application"), "{response}");
+        assert!(
+            error.contains("Update the Otzaria application"),
+            "{response}"
+        );
+    }
+    let info = payload(&call(4, "library_info", json!({})).await);
+    assert!(
+        info.to_string().contains("older Otzaria application"),
+        "{info}"
+    );
+    let text = call(5, "get_text", json!({"book_id": 1, "line_index": 0})).await;
+    assert!(!payload(&text)["lines"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

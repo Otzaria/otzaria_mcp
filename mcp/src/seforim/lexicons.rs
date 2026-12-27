@@ -1,6 +1,6 @@
-//! The app's word lists, which the new engine leaves to its host: Aramaic translations
+//! The app's word lists, which the engine leaves to its host: Aramaic translations
 //! and acronyms ([`crate::dictionaries`]), and the word forms of `lexical.db` that a fuzzy
-//! search adds. Same rules and caps as the previous engine's.
+//! search adds. The rules and caps are the app's.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};

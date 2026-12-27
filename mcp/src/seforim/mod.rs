@@ -25,9 +25,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use regex::Regex;
-use search_engine::api::search_engine::{
-    FacetCount, MergedSibling, ResultGrouping, SearchPageResult, SearchResult, TextStatus,
-};
 use seforim_engine::{
     CancelToken, Error, LineIndex, OpenFlags, PlacedHit, ResultsOrder, Snippet, SnippetSession,
     LINE_FLAG_NO_CROSS, LINE_PART_BREAK, SNIPPET_FLAG_LEADING_ELLIPSIS,
@@ -35,7 +32,10 @@ use seforim_engine::{
 };
 
 use crate::db::Db;
-use crate::search::{parse_grouping, parse_order, IndexInfo, SearchRequest, UNKNOWN_SEGMENT};
+use crate::search::{
+    parse_grouping, parse_order, FacetCount, IndexInfo, Place, SearchPageResult, SearchRequest,
+    SearchResult, TextStatus, UNKNOWN_SEGMENT,
+};
 use catalog::{is_user, Catalog, UserDocs};
 use lexicons::Lexicons;
 
@@ -57,9 +57,15 @@ const STALE_LINE_CHARS: usize = 400;
 /// The user index's field that holds a line's text.
 const USER_TEXT: &str = "doc_text";
 
-/// Whether `index_dir` holds an index of the new engine.
+/// Whether `index_dir` holds an index this server reads.
 pub(crate) fn is_index(index_dir: &Path) -> bool {
     library_dir(index_dir).join("meta.json").is_file()
+}
+
+/// Whether an application from before SeforimSearchEngine wrote its index in `index_dir`:
+/// the folder itself was a Tantivy index.
+pub(crate) fn is_older_index(index_dir: &Path) -> bool {
+    index_dir.join("meta.json").is_file()
 }
 
 /// Files whose change means a new version of the index.
@@ -190,31 +196,24 @@ impl Index {
     }
 
     pub(crate) fn search(&self, req: &SearchRequest) -> Result<SearchPageResult> {
-        use search_engine::api::search_engine::ResultsOrder as Order;
         let order = parse_order(&req.order)?;
-        let grouping = parse_grouping(&req.grouping)?;
-        ensure!(
-            !matches!(grouping, Some(ResultGrouping::IdenticalText)),
-            "grouping 'identical_text' is not available with this library's search index: \
-             the app no longer stores what it needs (use 'same_section' or 'none')"
-        );
+        let grouped = parse_grouping(&req.grouping)?;
         self.with_handles(|open| {
             let Some(mut options) = self.options(req, &open.docs)? else {
                 return Ok(SearchPageResult {
                     total_count: 0,
                     results: Vec::new(),
                     truncated: false,
-                    group_count: grouping.map(|_| 0),
+                    group_count: grouped.then_some(0),
                 });
             };
+            options.order = order;
             match order {
-                Order::Catalogue => options.order = ResultsOrder::Catalog,
-                Order::Relevance => {
-                    options.order = ResultsOrder::Relevance;
+                ResultsOrder::Catalog => {}
+                ResultsOrder::Relevance => {
                     options.base_books = self.catalog.base_books().to_vec();
                 }
-                Order::Generation => {
-                    options.order = ResultsOrder::Generation;
+                ResultsOrder::Generation => {
                     options.book_generations = self.catalog.generations(&open.docs);
                 }
             }
@@ -226,15 +225,12 @@ impl Index {
             let total = found.hits.len();
             let hits = std::mem::take(&mut found.hits);
             let page = (req.offset as usize, req.limit as usize);
-            let (cards, groups) = match grouping {
-                None => {
-                    let hits = hits.into_iter().skip(page.0).take(page.1);
-                    (hits.map(Card::single).collect(), None)
-                }
-                Some(_) => {
-                    let (cards, groups) = self.group(hits, &open.docs, page)?;
-                    (cards, Some(groups))
-                }
+            let (cards, groups) = if grouped {
+                let (cards, groups) = self.group(hits, &open.docs, page)?;
+                (cards, Some(groups))
+            } else {
+                let hits = hits.into_iter().skip(page.0).take(page.1);
+                (hits.map(Card::single).collect(), None)
             };
             Ok(SearchPageResult {
                 total_count: count(total),
@@ -396,16 +392,10 @@ impl Index {
             } else {
                 TextStatus::Unavailable
             };
-            let place = self.place(open, &card.hit, &lines, &headings);
             let merged = card.siblings.iter();
             results.push(SearchResult {
-                title: place.title,
-                reference: place.reference,
+                place: self.place(open, &card.hit, &lines, &headings),
                 text,
-                id,
-                segment: place.segment,
-                is_pdf: place.is_pdf,
-                file_path: place.file_path,
                 merged_count: count(card.merged_count),
                 merged: merged
                     .map(|hit| self.place(open, hit, &sibling_lines, &headings))
@@ -424,11 +414,10 @@ impl Index {
         hit: &PlacedHit,
         lines: &HashMap<u64, lines::Line>,
         user_headings: &HashMap<u64, String>,
-    ) -> MergedSibling {
-        let mut place = MergedSibling {
+    ) -> Place {
+        let mut place = Place {
             title: String::new(),
             reference: String::new(),
-            id: hit.line_id,
             segment: UNKNOWN_SEGMENT,
             is_pdf: false,
             file_path: String::new(),
@@ -531,8 +520,7 @@ fn plain(html: &str) -> String {
     BREAK.replace_all(html, " ").into_owned()
 }
 
-/// The snippet with the previous engine's markup: `<font color=red>` around matched
-/// words, `<br>` where the match continues to the next line.
+/// The snippet with the markup of [`SearchResult::text`].
 fn highlighted(
     line: &str,
     next: Option<&str>,
@@ -678,8 +666,8 @@ impl Handles {
         Ok(texts.filter_map(|(id, text)| Some((id, text?))).collect())
     }
 
-    /// The path of headings each line of a text book is under, outermost first, by the
-    /// previous engine's rule. Lines under no heading are absent.
+    /// The path of headings each line of a text book is under, outermost first. Lines
+    /// under no heading are absent.
     fn user_headings(&self, mut ids: Vec<u64>) -> Result<HashMap<u64, String>> {
         let mut paths = HashMap::new();
         let Some(Ok(user)) = &self.user else {

@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use otzaria_mcp::search::{Mode, Search, SearchRequest};
 use rusqlite::{params, Connection};
-use search_engine::api::search_engine::{
-    configure_line_source, BookOrderEntry, SearchEngine, TextStorage,
-};
 use serde_json::{json, Value};
+
+#[path = "index.rs"]
+mod index;
 
 pub struct Fixture {
     pub root: tempfile::TempDir,
@@ -28,14 +28,14 @@ impl Fixture {
     }
 }
 
-/// Deliberately use sparse SQLite IDs and a different index insertion/catalogue
-/// order: an internal engine book number must never escape as an MCP book ID.
+/// Deliberately use sparse SQLite IDs, and a catalogue order that is neither theirs nor
+/// that of the eras.
 pub fn build_fixture(db: &Path, index: &Path) -> Result<()> {
     let books = [
         (
             42_i64,
             "דוגמה ראשונה",
-            "/samples/a",
+            2,
             vec![
                 "<h1>כותרת ראשונה</h1>",
                 "שלום עולם",
@@ -49,7 +49,7 @@ pub fn build_fixture(db: &Path, index: &Path) -> Result<()> {
         (
             7,
             "דוגמה שנייה",
-            "/samples/b",
+            3,
             vec![
                 "<h1>כותרת אחרת</h1>",
                 "שלום קובץ נוסף למבחן ארוך במיוחד",
@@ -61,64 +61,51 @@ pub fn build_fixture(db: &Path, index: &Path) -> Result<()> {
         (
             93,
             "דוגמה שלישית",
-            "/samples/a",
+            2,
             vec!["<h1>כותרת שלישית</h1>", "שלום שלום קובץ", "בדיקה חוזרת"],
         ),
     ];
     let conn = Connection::open(db)?;
     conn.execute_batch(
-        "CREATE TABLE book(id INTEGER PRIMARY KEY, title TEXT, totalLines INTEGER);
+        "CREATE TABLE book(id INTEGER PRIMARY KEY, title TEXT, totalLines INTEGER,
+                           categoryId INTEGER, isBaseBook INTEGER);
          CREATE TABLE line(id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, heRef TEXT, content TEXT);
+         CREATE TABLE generation(id INTEGER PRIMARY KEY, name TEXT);
+         CREATE TABLE book_generation(bookId INTEGER, generationId INTEGER);
+         INSERT INTO generation VALUES (1,'ראשונים'),(2,'אחרונים');
+         INSERT INTO book_generation VALUES (7,1),(42,2),(93,2);
+         CREATE TABLE tocText(id INTEGER PRIMARY KEY, text TEXT);
+         CREATE TABLE tocEntry(id INTEGER PRIMARY KEY, bookId INTEGER, parentId INTEGER, textId INTEGER);
+         CREATE TABLE line_toc(lineId INTEGER PRIMARY KEY, tocEntryId INTEGER);
          CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT);
          INSERT INTO schema_meta VALUES ('db_version','1'),('db_schema_version','5');",
     )?;
-    for (id, title, _, lines) in &books {
+    conn.execute_batch(index::CATALOG_TABLES)?;
+    conn.execute_batch("INSERT INTO category VALUES (1,'samples',NULL),(2,'a',1),(3,'b',1);")?;
+    let mut indexed = Vec::new();
+    for (id, title, category, lines) in &books {
         conn.execute(
-            "INSERT INTO book VALUES (?1, ?2, ?3)",
-            params![id, title, lines.len()],
+            "INSERT INTO book VALUES (?1, ?2, ?3, ?4, 0)",
+            params![id, title, lines.len(), category],
         )?;
+        let heading = lines[0].replace("<h1>", "").replace("</h1>", "");
+        conn.execute("INSERT INTO tocText VALUES (?1, ?2)", params![id, heading])?;
+        conn.execute("INSERT INTO tocEntry VALUES (?1, ?1, NULL, ?1)", [id])?;
         for (line_index, line) in lines.iter().enumerate() {
             conn.execute(
                 "INSERT INTO line(bookId,lineIndex,heRef,content) VALUES (?1,?2,?3,?4)",
                 params![id, line_index, format!("{title} {line_index}"), line],
             )?;
+            let line_id = conn.last_insert_rowid();
+            conn.execute("INSERT INTO line_toc VALUES (?1, ?2)", [line_id, *id])?;
+            indexed.push((line_id as u64, *id as u64, line.to_string()));
         }
     }
     drop(conn);
-    configure_line_source(db.to_string_lossy().into_owned())?;
-    std::fs::create_dir(index)?;
-    let mut writer = SearchEngine::new(index.to_str().unwrap());
-    for (id, title, category, lines) in books {
-        writer.add_text_book(
-            title.into(),
-            format!("{category}/id:{id}"),
-            format!("id:{id}"),
-            lines.join("\n"),
-            None,
-            TextStorage::LibraryDb,
-            None,
-            None,
-        )?;
-    }
-    writer.commit()?;
-    writer.set_book_order(vec![
-        BookOrderEntry {
-            file_path: "id:93".into(),
-            catalogue_order: 0,
-            generation_order: 1,
-        },
-        BookOrderEntry {
-            file_path: "id:42".into(),
-            catalogue_order: 1,
-            generation_order: 2,
-        },
-        BookOrderEntry {
-            file_path: "id:7".into(),
-            catalogue_order: 2,
-            generation_order: 0,
-        },
-    ])?;
-    drop(writer);
+    // The catalogue order of the books: 93, 42, 7.
+    let place = |book: u64| [93, 42, 7].iter().position(|id| *id == book);
+    indexed.sort_by_key(|(_, book, _)| place(*book));
+    index::build(index, Some("{}"), indexed);
     Ok(())
 }
 
@@ -164,9 +151,6 @@ pub fn requests() -> Vec<(&'static str, SearchRequest)> {
     let mut nikud = SearchRequest::new("שָׁלוֹם", Mode::Exact);
     nikud.match_nikud = true;
     out.push(("exact_nikud", nikud));
-    let mut grouped = SearchRequest::new("בדיקה חוזרת", Mode::Exact);
-    grouped.grouping = "identical_text".into();
-    out.push(("grouped_identical", grouped));
     let mut section = exact.clone();
     section.grouping = "same_section".into();
     out.push(("grouped_section", section));
@@ -180,8 +164,9 @@ pub fn capture(search: &Search) -> Result<Value> {
     for (name, request) in requests() {
         let response = search.search(&request)?;
         let by_book = search.count_by_book(&request)?;
-        let facets: Vec<_> = search
-            .facet_counts(&request, "/samples")?
+        let mut facets = search.facet_counts(&request, "/samples")?;
+        facets.sort_by(|a, b| a.path.cmp(&b.path)); // they come in no order
+        let facets: Vec<_> = facets
             .into_iter()
             .map(|f| json!({"path": f.path, "count": f.count}))
             .collect();

@@ -1,4 +1,4 @@
-//! A [`SearchRequest`] as the new engine's [`SearchOptions`], by the app's own rules
+//! A [`SearchRequest`] as the engine's [`SearchOptions`], by the app's own rules
 //! (`otzaria_query.dart` in SeforimSearchEngine): how the query splits into words, what
 //! each option means per word, and the limits the engine leaves to its host.
 
@@ -6,14 +6,15 @@ use std::sync::LazyLock;
 
 use anyhow::{ensure, Result};
 use regex::Regex;
-use search_engine::api::search_engine::{SearchScope, WordMatchMode};
 use seforim_engine::{
     ExcludeOptions, PhraseOptions, ProximitySpec, SearchOptions, TypoModeSpec, WordForm,
     WordMatchSpec, WordOptions, WordSpec,
 };
 
 use super::lexicons::{fold_presentation_forms, Lexicons};
-use crate::search::{fuzzy_distance, parse_scope, parse_word_match, Mode, SearchRequest};
+use crate::search::{
+    fuzzy_distance, parse_scope, parse_word_match, Mode, SearchRequest, SearchScope,
+};
 
 /// Words of context on each side of a snippet (the app's value).
 pub(super) const CONTEXT_WORDS: usize = 8;
@@ -129,15 +130,7 @@ pub(super) fn search_options(
     let mode = req.effective_mode();
     let advanced = mode == Mode::Advanced;
     let scope = parse_scope(&req.scope)?;
-    let word_match = match parse_word_match(&req.word_match)? {
-        (None, _) => WordMatchSpec::All,
-        (Some(WordMatchMode::All), _) => WordMatchSpec::All,
-        (Some(WordMatchMode::AnyWord), _) => WordMatchSpec::AnyWord,
-        (Some(WordMatchMode::MostWords), _) => WordMatchSpec::MostWords,
-        (Some(WordMatchMode::AtLeast), n) => WordMatchSpec::AtLeast {
-            count: n.unwrap_or(1) as usize,
-        },
-    };
+    let word_match = parse_word_match(&req.word_match)?;
     let partial = advanced && !matches!(word_match, WordMatchSpec::All);
 
     let mut words = split_words(&req.query);

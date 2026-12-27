@@ -7,10 +7,9 @@
 //! own data folders.
 //!
 //! Full-text search needs an index built by the same engine. Unless `OTZARIA_TEST_INDEX`
-//! names one, the search tests build a tiny index in a temp folder from three v32 books,
-//! exactly the way the app indexes official books (`TextStorage::LibraryDb`: line text is
-//! read back from seforim.db through the engine's line source at search time).
+//! names one, the search tests build a tiny index in a temp folder from three v32 books.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -18,9 +17,10 @@ use otzaria_mcp::db::{Db, Era};
 use otzaria_mcp::paths::Paths;
 use otzaria_mcp::reload::Library;
 use otzaria_mcp::search::{Mode, Search, SearchHitSource, SearchRequest};
-use search_engine::api::search_engine::{
-    configure_line_source, BookOrderEntry, SearchEngine, TextStorage,
-};
+use rusqlite::OpenFlags;
+
+#[path = "support/index.rs"]
+mod index;
 
 fn db_path() -> Option<PathBuf> {
     let p = std::env::var_os("OTZARIA_TEST_DB").or_else(|| std::env::var_os("OTZARIA_DB"))?;
@@ -34,7 +34,6 @@ fn paths(db: PathBuf, index: Option<PathBuf>) -> Paths {
         index,
         lexical_db: None,
         dictionaries_dir: None,
-        dictionaries_named: false,
         snapshot: false,
     }
 }
@@ -269,8 +268,8 @@ fn categories_and_toc() {
 
 const INDEXED_BOOKS: &[i64] = &[1, 103, 382];
 
-/// Build (once per test process) a tiny schema-7 index the way the app indexes official
-/// books, or use `OTZARIA_TEST_INDEX`. Returns the index dir.
+/// Build (once per test process) a tiny index, or use `OTZARIA_TEST_INDEX`. Returns the
+/// index dir.
 fn test_index(db_path: &Path, db: &Db) -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -280,53 +279,29 @@ fn test_index(db_path: &Path, db: &Db) -> PathBuf {
         // Under cargo's per-target scratch dir, rebuilt on every run (never the app's index).
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("v32-test-index");
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        configure_line_source(db_path.to_string_lossy().into_owned()).unwrap();
-        let mut engine = SearchEngine::new(dir.to_str().unwrap());
-        let mut order_entries = Vec::new();
-        for (order, &book_id) in INDEXED_BOOKS.iter().enumerate() {
-            let info = db.get_book_info(book_id).unwrap().unwrap();
-            let t = db
-                .get_text(book_id, 0, info.total_lines, false, None)
+        let conn = rusqlite::Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+        let mut stmt = conn
+            .prepare("SELECT id, lineIndex FROM line WHERE bookId = ?1 ORDER BY lineIndex")
+            .unwrap();
+        let mut lines = Vec::new();
+        for &book_id in INDEXED_BOOKS {
+            let total = db.get_book_info(book_id).unwrap().unwrap().total_lines;
+            let text = db.get_text(book_id, 0, total, false, None);
+            let text: HashMap<i64, String> = text
                 .unwrap()
-                .unwrap();
-            let text = t
+                .unwrap()
                 .lines
-                .iter()
-                .map(|l| l.content.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let topics = format!(
-                "{}/id:{book_id}",
-                db.category_facet(info.category_id).unwrap().unwrap()
-            );
-            let mut extra = vec![format!("/era/{}", info.era.hebrew_name())];
-            if info.is_base_book {
-                extra.push("/base".into());
+                .into_iter()
+                .map(|line| (line.line_index, line.content))
+                .collect();
+            let ids = stmt.query_map([book_id], |row| Ok((row.get(0)?, row.get(1)?)));
+            for row in ids.unwrap() {
+                let (line_id, line_index): (u64, i64) = row.unwrap();
+                lines.push((line_id, book_id as u64, text[&line_index].clone()));
             }
-            let added = engine
-                .add_text_book(
-                    info.title.clone(),
-                    topics,
-                    format!("id:{book_id}"),
-                    text,
-                    Some(extra),
-                    TextStorage::LibraryDb,
-                    None,
-                    None,
-                )
-                .unwrap();
-            assert_eq!(added as i64, info.total_lines, "one document per line");
-            // The app's order mapping: catalogue position and era rank, by file path.
-            order_entries.push(BookOrderEntry {
-                file_path: format!("id:{book_id}"),
-                catalogue_order: order as u32,
-                generation_order: info.era.order() as u32,
-            });
         }
-        engine.set_book_order(order_entries).unwrap();
-        engine.commit().unwrap();
-        drop(engine);
+        index::build(&dir, Some("{}"), lines);
         dir
     })
     .clone()
@@ -346,10 +321,7 @@ fn full_text_search_maps_hits_to_lines_and_reads_text_from_the_db() {
         eprintln!("skip: no OTZARIA_TEST_DB");
         return;
     };
-    assert!(
-        search.info.found_schema_version.unwrap_or(0) >= 5
-            || search.info.status.contains("compatible")
-    );
+    assert!(search.info.status.starts_with("compatible"));
 
     let mut req = SearchRequest::new("בראשית ברא אלהים", Mode::Exact);
     req.limit = 5;

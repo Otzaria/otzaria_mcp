@@ -212,9 +212,8 @@ pub struct FullTextSearchParams {
     /// Require the te'amim typed in the query.
     #[serde(default)]
     pub match_taamim: Option<bool>,
-    /// "none" (default), "same_section" (one result per heading) or "identical_text"
-    /// (merge identical lines across books; an error with the app's newer index, which no
-    /// longer has the data for it).
+    /// "none" (default) or "same_section" (one result per heading). "identical_text" is an
+    /// error: the app's index no longer has the data for it.
     #[serde(default)]
     pub grouping: Option<String>,
     /// Legacy single facet path (same as one entry of filters.facets).

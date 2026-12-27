@@ -39,56 +39,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anstream"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "824a212faf96e9acacdbd09febd34438f8f711fb84e09a8916013cd7815ca28d"
-dependencies = [
- "anstyle",
- "anstyle-parse",
- "anstyle-query",
- "anstyle-wincon",
- "colorchoice",
- "is_terminal_polyfill",
- "utf8parse",
-]
-
-[[package]]
-name = "anstyle"
-version = "1.0.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
-
-[[package]]
-name = "anstyle-parse"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52ce7f38b242319f7cabaa6813055467063ecdc9d355bbb4ce0c68908cd8130e"
-dependencies = [
- "utf8parse",
-]
-
-[[package]]
-name = "anstyle-query"
-version = "1.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
-dependencies = [
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "anstyle-wincon"
-version = "3.0.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
-dependencies = [
- "anstyle",
- "once_cell_polyfill",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "anyhow"
 version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -131,12 +81,6 @@ name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
-
-[[package]]
-name = "bitflags"
-version = "1.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
 
 [[package]]
 name = "bitflags"
@@ -240,12 +184,6 @@ dependencies = [
  "serde",
  "windows-link",
 ]
-
-[[package]]
-name = "colorchoice"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "core-foundation-sys"
@@ -362,37 +300,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "11c0bd7d22989969a619bae09147b992a6aa7f31dd4f9d9af6345f533744781f"
 
 [[package]]
-name = "defmt"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2953bfe4f93bbd20cc71198842756f77d161884c99ebbabc41d80231ded88d1"
-dependencies = [
- "bitflags 1.3.2",
- "defmt-macros",
-]
-
-[[package]]
-name = "defmt-macros"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad9c72e7ca2137e0dc3813245a0d282fd6daad32fd800af018306a9169b5fe8"
-dependencies = [
- "defmt-parser",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "defmt-parser"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10d60334b3b2e7c9d91ef8150abfb6fa4c1c39ebbcf4a81c2e346aad939fee3e"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
 name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -439,29 +346,6 @@ name = "either"
 version = "1.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e5e8f6c15a24b9a3ee5efec809ccd006d3b30e8b3bb63c39af737c7f87daa1d"
-
-[[package]]
-name = "env_filter"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "900d271a03799a1ee8d1ca9b19893b48ca674a9284fefcfb85f05e74ed314217"
-dependencies = [
- "log",
- "regex",
-]
-
-[[package]]
-name = "env_logger"
-version = "0.11.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de671bd27a75a797dc9ae289ba1e77276e75e2026408aab65185384e2d5cd3f6"
-dependencies = [
- "anstream",
- "anstyle",
- "env_filter",
- "jiff",
- "log",
-]
 
 [[package]]
 name = "equivalent"
@@ -521,29 +405,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582"
 
 [[package]]
-name = "flutter_rust_bridge_macros"
-version = "2.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "901eec2d226107dad1c55b30f7421c4687bebcf70ed43ca44d1b447ca087b238"
-dependencies = [
- "hex",
- "md-5",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
-
-[[package]]
-name = "foldhash"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "foldhash"
@@ -719,24 +584,13 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.15.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
-dependencies = [
- "allocator-api2",
- "equivalent",
- "foldhash 0.1.5",
-]
-
-[[package]]
-name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
 dependencies = [
  "allocator-api2",
  "equivalent",
- "foldhash 0.2.0",
+ "foldhash",
 ]
 
 [[package]]
@@ -745,7 +599,7 @@ version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
- "foldhash 0.2.0",
+ "foldhash",
 ]
 
 [[package]]
@@ -756,12 +610,6 @@ checksum = "6ba4ff7128dee98c7dc9794b6a411377e1404dba1c97deb8d1a55297bd25d8af"
 dependencies = [
  "hashbrown 0.14.5",
 ]
-
-[[package]]
-name = "hex"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "htmlescape"
@@ -929,12 +777,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "is_terminal_polyfill"
-version = "1.70.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
-
-[[package]]
 name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -948,42 +790,6 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
-
-[[package]]
-name = "jiff"
-version = "0.2.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "668b7183bd07af9a4885f5c35b0cc5c83c4607a913c16b7e17291832910d2dcc"
-dependencies = [
- "defmt",
- "jiff-core",
- "jiff-static",
- "log",
- "portable-atomic",
- "portable-atomic-util",
- "serde_core",
-]
-
-[[package]]
-name = "jiff-core"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7feca88439efe53da3754500c1851dedf3cb36c524dd5cf8225cc0794de95d09"
-dependencies = [
- "defmt",
-]
-
-[[package]]
-name = "jiff-static"
-version = "0.2.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a69dcb3a21cfb32ce1cd056169337ca284af0766dd766e7878819b251a49204"
-dependencies = [
- "jiff-core",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "jobserver"
@@ -1037,7 +843,7 @@ dependencies = [
  "crc32fast",
  "log",
  "memmap2",
- "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "otzaria-semantic-search",
  "sha2",
 ]
 
@@ -1058,15 +864,6 @@ name = "log"
 version = "0.4.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
-
-[[package]]
-name = "lru"
-version = "0.12.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "234cf4f4a04dc1f57e24b96cc0cd600cf2af460d4161ac5ecdd0af8e1f3b2a38"
-dependencies = [
- "hashbrown 0.15.5",
-]
 
 [[package]]
 name = "lru"
@@ -1091,16 +888,6 @@ name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
-
-[[package]]
-name = "md-5"
-version = "0.10.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
-dependencies = [
- "cfg-if",
- "digest",
-]
 
 [[package]]
 name = "measure_time"
@@ -1181,12 +968,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "once_cell_polyfill"
-version = "1.70.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
-
-[[package]]
 name = "oneshot"
 version = "0.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1206,7 +987,6 @@ name = "otzaria-mcp"
 version = "0.2.0"
 dependencies = [
  "anyhow",
- "otzaria-search-core",
  "regex",
  "rmcp",
  "rusqlite",
@@ -1219,29 +999,6 @@ dependencies = [
  "tokio-util",
  "windows-sys 0.61.2",
  "zstd 0.13.3",
-]
-
-[[package]]
-name = "otzaria-search-core"
-version = "7.0.1"
-source = "git+https://github.com/Otzaria/otzaria_search_engine?rev=e5b040a56797a9ad8b0091516ec706b45adcc163#e5b040a56797a9ad8b0091516ec706b45adcc163"
-dependencies = [
- "search_engine",
-]
-
-[[package]]
-name = "otzaria-semantic-search"
-version = "0.1.0"
-source = "git+https://github.com/Otzaria/otzaria-semantic-search?rev=05693cf9276e15c9bf670f7041004fd894b48408#05693cf9276e15c9bf670f7041004fd894b48408"
-dependencies = [
- "crc32fast",
- "log",
- "memmap2",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -1258,14 +1015,6 @@ dependencies = [
  "sha2",
  "thiserror",
  "unicode-normalization",
-]
-
-[[package]]
-name = "ownedbytes"
-version = "0.9.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -1299,21 +1048,6 @@ name = "pkg-config"
 version = "0.3.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
-
-[[package]]
-name = "portable-atomic"
-version = "1.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d20d5497ef88037a52ff98267d066e7f11fcc5e99bbfbd58a42336193aacec3"
-
-[[package]]
-name = "portable-atomic-util"
-version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2a106d1259c23fac8e543272398ae0e3c0b8d33c88ed73d0cc71b0f1d902618"
-dependencies = [
- "portable-atomic",
-]
 
 [[package]]
 name = "potential_utf"
@@ -1551,7 +1285,7 @@ version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7753b721174eb8ff87a9a0e799e2d7bc3749323e773db92e0984debb00019d6e"
 dependencies = [
- "bitflags 2.13.1",
+ "bitflags",
  "fallible-iterator",
  "fallible-streaming-iterator",
  "hashlink",
@@ -1571,7 +1305,7 @@ version = "1.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190"
 dependencies = [
- "bitflags 2.13.1",
+ "bitflags",
  "errno",
  "libc",
  "linux-raw-sys",
@@ -1646,35 +1380,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "search_engine"
-version = "7.6.2"
-source = "git+https://github.com/Otzaria/otzaria_search_engine?rev=e5b040a56797a9ad8b0091516ec706b45adcc163#e5b040a56797a9ad8b0091516ec706b45adcc163"
-dependencies = [
- "anyhow",
- "crc32fast",
- "env_logger",
- "flutter_rust_bridge_macros",
- "htmlescape",
- "log",
- "lru 0.12.5",
- "once_cell",
- "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/otzaria-semantic-search?rev=05693cf9276e15c9bf670f7041004fd894b48408)",
- "rayon",
- "regex",
- "regex-automata",
- "regex-syntax",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tantivy 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-fst",
- "tempfile",
- "unicode-segmentation",
- "zstd 0.14.3",
-]
-
-[[package]]
 name = "seforim-engine"
 version = "0.3.4"
 source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
@@ -1683,7 +1388,7 @@ dependencies = [
  "levenshtein_automata",
  "libc",
  "memmap2",
- "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "otzaria-semantic-search",
  "percent-encoding",
  "rayon",
  "regex",
@@ -1695,7 +1400,7 @@ dependencies = [
  "seforim-text",
  "serde",
  "serde_json",
- "tantivy 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy",
  "tantivy-fst",
  "url",
  "winapi",
@@ -1710,7 +1415,7 @@ dependencies = [
  "line-keys",
  "log",
  "lru 0.16.4",
- "otzaria-semantic-search 0.1.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "otzaria-semantic-search",
  "rustls",
  "seforim-text",
  "serde",
@@ -1898,60 +1603,6 @@ dependencies = [
 [[package]]
 name = "tantivy"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "aho-corasick",
- "arc-swap",
- "base64 0.23.1",
- "bitpacking",
- "bon",
- "byteorder",
- "census",
- "crc32fast",
- "crossbeam-channel",
- "datasketches",
- "downcast-rs",
- "fastdivide",
- "fnv",
- "fs4",
- "htmlescape",
- "itertools",
- "levenshtein_automata",
- "log",
- "lru 0.18.5",
- "lz4_flex",
- "measure_time",
- "memmap2",
- "once_cell",
- "oneshot",
- "rayon",
- "regex",
- "rustc-hash",
- "serde",
- "serde-tuple-vec-map",
- "serde_json",
- "sketches-ddsketch",
- "smallvec",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-columnar 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-fst",
- "tantivy-query-grammar 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-stacker 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-tokenizer-api 0.7.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tempfile",
- "thiserror",
- "time",
- "typetag",
- "unwrap-infallible",
- "uuid",
- "winapi",
- "zstd 0.14.3",
-]
-
-[[package]]
-name = "tantivy"
-version = "0.27.0"
 source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "aho-corasick",
@@ -1988,13 +1639,13 @@ dependencies = [
  "serde_json",
  "sketches-ddsketch",
  "smallvec",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
- "tantivy-columnar 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-bitpacker",
+ "tantivy-columnar",
+ "tantivy-common",
  "tantivy-fst",
- "tantivy-query-grammar 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
- "tantivy-stacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
- "tantivy-tokenizer-api 0.7.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-query-grammar",
+ "tantivy-stacker",
+ "tantivy-tokenizer-api",
  "tempfile",
  "thiserror",
  "time",
@@ -2007,33 +1658,9 @@ dependencies = [
 [[package]]
 name = "tantivy-bitpacker"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "bitpacking",
-]
-
-[[package]]
-name = "tantivy-bitpacker"
-version = "0.27.0"
 source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "bitpacking",
-]
-
-[[package]]
-name = "tantivy-columnar"
-version = "0.27.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "downcast-rs",
- "fastdivide",
- "itertools",
- "rand",
- "serde",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-sstable 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-stacker 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
 ]
 
 [[package]]
@@ -2046,22 +1673,10 @@ dependencies = [
  "itertools",
  "rand",
  "serde",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
- "tantivy-sstable 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
- "tantivy-stacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
-]
-
-[[package]]
-name = "tantivy-common"
-version = "0.27.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "async-trait",
- "byteorder",
- "ownedbytes 0.9.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "serde",
- "time",
+ "tantivy-bitpacker",
+ "tantivy-common",
+ "tantivy-sstable",
+ "tantivy-stacker",
 ]
 
 [[package]]
@@ -2071,7 +1686,7 @@ source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373
 dependencies = [
  "async-trait",
  "byteorder",
- "ownedbytes 0.9.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "ownedbytes",
  "serde",
  "time",
 ]
@@ -2079,7 +1694,8 @@ dependencies = [
 [[package]]
 name = "tantivy-fst"
 version = "0.5.0"
-source = "git+https://github.com/Otzaria/otzaria_search_engine?rev=e5b040a56797a9ad8b0091516ec706b45adcc163#e5b040a56797a9ad8b0091516ec706b45adcc163"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d60769b80ad7953d8a7b2c70cdfe722bbcdcac6bccc8ac934c40c034d866fc18"
 dependencies = [
  "byteorder",
  "regex-syntax",
@@ -2089,18 +1705,6 @@ dependencies = [
 [[package]]
 name = "tantivy-query-grammar"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "fnv",
- "nom",
- "ordered-float",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "tantivy-query-grammar"
-version = "0.27.0"
 source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "fnv",
@@ -2113,36 +1717,14 @@ dependencies = [
 [[package]]
 name = "tantivy-sstable"
 version = "0.27.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "futures-util",
- "itertools",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
- "tantivy-fst",
- "zstd 0.14.3",
-]
-
-[[package]]
-name = "tantivy-sstable"
-version = "0.27.0"
 source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "futures-util",
  "itertools",
- "tantivy-bitpacker 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
+ "tantivy-bitpacker",
+ "tantivy-common",
  "tantivy-fst",
  "zstd 0.14.3",
-]
-
-[[package]]
-name = "tantivy-stacker"
-version = "0.27.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "murmurhash32",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2)",
 ]
 
 [[package]]
@@ -2151,15 +1733,7 @@ version = "0.27.0"
 source = "git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be#4e36d34a98ea373a23565df86b42e2d0c869e3be"
 dependencies = [
  "murmurhash32",
- "tantivy-common 0.27.0 (git+https://github.com/Otzaria/SeforimSearchEngine?rev=4e36d34a98ea373a23565df86b42e2d0c869e3be)",
-]
-
-[[package]]
-name = "tantivy-tokenizer-api"
-version = "0.7.0"
-source = "git+https://github.com/Otzaria/tantivy?rev=08766af6c9bcc07e380d9e369e0489d3ef6b71d2#08766af6c9bcc07e380d9e369e0489d3ef6b71d2"
-dependencies = [
- "serde",
+ "tantivy-common",
 ]
 
 [[package]]
@@ -2373,12 +1947,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "unicode-segmentation"
-version = "1.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
-
-[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2450,12 +2018,6 @@ checksum = "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0"
 dependencies = [
  "utf_types",
 ]
-
-[[package]]
-name = "utf8parse"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "utf_types"

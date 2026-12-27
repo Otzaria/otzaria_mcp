@@ -13,8 +13,6 @@
 //! (`<db>.applying`) or SQLite's shared-memory sidecar is present. While the marker exists,
 //! new reads return an error so they cannot interfere with the writer. These checks read
 //! file metadata only: raw file descriptors can drop SQLite's Unix locks on close.
-//! On Windows idle release also applies to the engine's connection, where open handles
-//! block rename. Unix retains the engine's ordinary rollback-mode cache between searches.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once, Weak};
@@ -45,11 +43,7 @@ pub(crate) fn start() {
             .name("otzaria-mcp-idle".into())
             .spawn(|| loop {
                 std::thread::sleep(TICK);
-                sweep_slots(IDLE);
-                // On Windows an idle handle prevents rename even in rollback mode. On
-                // Unix keep the search core's caches until WAL or an update needs release.
-                let search_idle = if cfg!(windows) { IDLE } else { Duration::MAX };
-                crate::search::release_idle_line_source(search_idle, &release_now);
+                sweep(IDLE);
                 crate::seforim::release_idle();
             });
         if let Err(e) = spawned {
@@ -60,10 +54,6 @@ pub(crate) fn start() {
 
 /// Close every connection idle for `idle` (or wanted by the app now); returns how many.
 pub fn sweep(idle: Duration) -> usize {
-    sweep_slots(idle) + crate::search::release_idle_line_source(idle, &release_now)
-}
-
-fn sweep_slots(idle: Duration) -> usize {
     let slots: Vec<Arc<ConnSlot>> = {
         let mut all = SLOTS.lock().unwrap_or_else(|p| p.into_inner());
         all.retain(|w| w.strong_count() > 0);

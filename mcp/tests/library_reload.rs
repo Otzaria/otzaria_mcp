@@ -4,15 +4,12 @@ use std::sync::Arc;
 
 use otzaria_mcp::paths::Paths;
 use otzaria_mcp::reload::{fingerprint, Library};
-#[cfg(unix)]
 use otzaria_mcp::search::{Mode, SearchRequest};
 use rusqlite::Connection;
-use search_engine::api::search_engine::{refresh_line_source, SearchEngine, TextStorage};
 use tokio_util::sync::CancellationToken;
 
-// Every fixture configures the process-global engine line source. Serialize
-// fixtures, but deliberately run many queries together inside the last test.
-static SOURCE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+#[path = "support/index.rs"]
+mod index;
 
 fn paths(root: &Path, indexed: bool) -> Paths {
     Paths {
@@ -20,7 +17,6 @@ fn paths(root: &Path, indexed: bool) -> Paths {
         index: indexed.then(|| root.join("index")),
         lexical_db: None,
         dictionaries_dir: None,
-        dictionaries_named: false,
         snapshot: false,
     }
 }
@@ -30,37 +26,22 @@ fn make_db(path: &Path, text: &str) {
     conn.execute_batch(
         "CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT);
          INSERT INTO schema_meta VALUES('db_version','1'),('db_schema_version','5');
-         CREATE TABLE book(id INTEGER PRIMARY KEY,title TEXT,totalLines INTEGER);
+         CREATE TABLE book(id INTEGER PRIMARY KEY,title TEXT,totalLines INTEGER,
+                           categoryId INTEGER,isBaseBook INTEGER);
          CREATE TABLE line(id INTEGER PRIMARY KEY,bookId INTEGER,lineIndex INTEGER,heRef TEXT,content TEXT);
-         INSERT INTO book VALUES(1,'Example',1);",
+         INSERT INTO book VALUES(1,'Example',1,1,0);",
     ).unwrap();
+    conn.execute_batch(index::CATALOG_TABLES).unwrap();
     conn.execute("INSERT INTO line VALUES(1,1,0,'Example 1',?1)", [text])
         .unwrap();
 }
 
-fn make_index(db: &Path, path: &Path, text: &str) {
-    refresh_line_source(db.to_string_lossy().into_owned()).unwrap();
-    std::fs::create_dir(path).unwrap();
-    let mut writer = SearchEngine::new(path.to_str().unwrap());
-    writer.set_economy_indexing(true).unwrap();
-    writer
-        .add_text_book(
-            "Example".into(),
-            "/samples/id:1".into(),
-            "id:1".into(),
-            text.into(),
-            None,
-            TextStorage::LibraryDb,
-            None,
-            None,
-        )
-        .unwrap();
-    writer.commit().unwrap();
+fn make_index(path: &Path, text: &str) {
+    index::build(path, Some("{}"), [(1, 1, text.to_string())]);
 }
 
 #[tokio::test]
 async fn wal_commit_and_checkpoint_are_observed_without_touching_main_db_first() {
-    let _source = SOURCE.lock().await;
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path(), false);
     make_db(&paths.db, "old");
@@ -95,60 +76,43 @@ async fn wal_commit_and_checkpoint_are_observed_without_touching_main_db_first()
 }
 
 #[tokio::test]
-async fn incompatible_or_missing_index_keeps_database_tools_available() {
-    let _source = SOURCE.lock().await;
+async fn unusable_or_missing_index_keeps_database_tools_available() {
     let root = tempfile::tempdir().unwrap();
     let mut paths = paths(root.path(), true);
     make_db(&paths.db, "שלום דוגמה");
-    let index = paths.index.as_ref().unwrap().clone();
-    make_index(&paths.db, &index, "שלום דוגמה");
-    let metadata_path = index.join("otzaria_index_meta.json");
-    let original: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
-    for version in [7, 8, 9, 99] {
-        let mut metadata = original.clone();
-        metadata["schema_version"] = version.into();
-        let bytes = serde_json::to_vec(&metadata).unwrap();
-        std::fs::write(&metadata_path, &bytes).unwrap();
+    let index = paths.index.clone().unwrap();
+    let search_error = |paths: &Paths| {
         let library = Library::open(paths.clone()).unwrap();
         let current = library.current();
         assert!(current.search.is_none());
-        let error = current.search_error.as_deref().unwrap();
-        assert!(
-            error.contains(if version == 99 {
-                "engine_too_old"
-            } else {
-                "rebuild_required"
-            }),
-            "{error}"
-        );
-        assert_eq!(
-            current
-                .db
-                .get_text(1, 0, 1, true, None)
-                .unwrap()
-                .unwrap()
-                .lines[0]
-                .content,
-            "שלום דוגמה"
-        );
-        assert_eq!(
-            std::fs::read(&metadata_path).unwrap(),
-            bytes,
-            "read-only open rewrote metadata"
-        );
-    }
-    std::fs::remove_file(&metadata_path).unwrap();
+        let text = current.db.get_text(1, 0, 1, true, None).unwrap().unwrap();
+        assert_eq!(text.lines[0].content, "שלום דוגמה");
+        current.search_error.clone().unwrap()
+    };
+
+    // an index an older app wrote
+    std::fs::create_dir(&index).unwrap();
+    std::fs::write(index.join("meta.json"), b"{}").unwrap();
+    let error = search_error(&paths);
+    assert!(error.contains("older Otzaria application"), "{error}");
+    let files: Vec<_> = std::fs::read_dir(&index).unwrap().collect();
+    assert_eq!(files.len(), 1, "read-only open wrote into the index");
+
+    // the new app starts building its own beside it, then ends
     let library = Library::open(paths.clone()).unwrap();
-    assert!(
-        library.current().search.is_none(),
-        "populated index without metadata must not bypass compatibility"
-    );
-    assert!(!metadata_path.exists());
+    index::build(&index, None, [(1, 1, "שלום דוגמה".to_string())]);
+    let error = search_error(&paths);
+    assert!(error.contains("still building"), "{error}");
+    make_index(&index, "שלום דוגמה");
+    assert!(library.refresh().await.unwrap());
+    let request = SearchRequest::new("שלום", Mode::Exact);
+    let found = library.current().search.as_ref().unwrap().search(&request);
+    assert_eq!(found.unwrap().total, 1);
+
     let missing = root.path().join("absent-index");
     paths.index = Some(missing.clone());
-    let library = Library::open(paths).unwrap();
-    assert!(library.current().search.is_none());
+    let error = search_error(&paths);
+    assert!(error.contains("no search index"), "{error}");
     assert!(
         !missing.exists(),
         "read-only open created an index directory"
@@ -225,7 +189,6 @@ fn replacement_with_same_size_and_mtime_changes_identity() {
 
 #[tokio::test]
 async fn changed_generation_while_waiting_is_discarded_then_current_generation_reopens() {
-    let _source = SOURCE.lock().await;
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path(), false);
     make_db(&paths.db, "old");
@@ -269,7 +232,6 @@ async fn changed_generation_while_waiting_is_discarded_then_current_generation_r
 
 #[tokio::test]
 async fn concurrent_refreshes_of_one_generation_open_it_once() {
-    let _source = SOURCE.lock().await;
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path(), false);
     make_db(&paths.db, "old");
@@ -311,11 +273,10 @@ async fn concurrent_refreshes_of_one_generation_open_it_once() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_searches_and_atomic_db_index_replacement_publish_fresh_handles() {
-    let _source = SOURCE.lock().await;
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path(), true);
     make_db(&paths.db, "שלום קודם");
-    make_index(&paths.db, paths.index.as_ref().unwrap(), "שלום קודם");
+    make_index(paths.index.as_ref().unwrap(), "שלום קודם");
     let library = Library::open(paths.clone()).unwrap();
     let old = library.current();
     let request = SearchRequest::new("שלום", Mode::Exact);
@@ -328,10 +289,7 @@ async fn concurrent_searches_and_atomic_db_index_replacement_publish_fresh_handl
     let replacement_db = root.path().join("replacement.db");
     let replacement_index = root.path().join("replacement-index");
     make_db(&replacement_db, "שלום חדש");
-    // Construct the replacement before the atomic publication. A real app is a
-    // separate process; restore the MCP source path before starting its requests.
-    make_index(&replacement_db, &replacement_index, "שלום חדש");
-    refresh_line_source(paths.db.to_string_lossy().into_owned()).unwrap();
+    make_index(&replacement_index, "שלום חדש");
     let held = library
         .search_admission()
         .acquire(CancellationToken::new())
@@ -354,7 +312,6 @@ async fn concurrent_searches_and_atomic_db_index_replacement_publish_fresh_handl
                         .as_ref()
                         .unwrap()
                         .search(&SearchRequest::new("שלום", Mode::Exact))
-                        .unwrap()
                 })
                 .await
                 .unwrap()
@@ -368,12 +325,13 @@ async fn concurrent_searches_and_atomic_db_index_replacement_publish_fresh_handl
     let refresh = tokio::spawn(async move { reloading.refresh().await });
     drop(held);
     for result in requests {
-        let response = result.await.unwrap();
-        assert_eq!(response.total, 1);
-        let hit = &response.hits[0];
-        assert!(matches!(hit.text_status, "ok" | "stale"));
-        if hit.text_status == "stale" {
-            assert!(!hit.snippet.contains('«'));
+        // Until the reload is published, a search says so instead of mixing the versions.
+        match result.await.unwrap() {
+            Ok(response) => {
+                assert_eq!(response.total, 1);
+                assert_eq!(response.hits[0].text_status, "ok");
+            }
+            Err(e) => assert!(e.to_string().contains("reopen the library"), "{e:#}"),
         }
     }
     assert!(refresh.await.unwrap().unwrap());
@@ -394,7 +352,9 @@ async fn concurrent_searches_and_atomic_db_index_replacement_publish_fresh_handl
     );
     // Retired handles may still be held by a caller, but must never claim that
     // the new live text is the text indexed in the old generation.
-    let retired = old.search.as_ref().unwrap().search(&request).unwrap();
-    assert_eq!(retired.hits[0].text_status, "stale");
-    assert!(!retired.hits[0].snippet.contains('«'));
+    let retired = old.search.as_ref().unwrap().search(&request).unwrap_err();
+    assert!(
+        retired.to_string().contains("reopen the library"),
+        "{retired:#}"
+    );
 }
